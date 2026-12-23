@@ -76,6 +76,48 @@ modal run modal/modal_bench.py::main --gpu A100-40GB --suite attn --model Qwen/Q
 Results are appended to `results/` on your machine. Full logs stay in the Modal Volume
 `vllm-trenches-results`.
 
+Rough budget. The prices are Modal's (December 2026); **the run times are my guesses** until
+the runs are done:
+
+| Run | GPU | Price | Time (guess) | Cost |
+|---|---|---:|---:|---:|
+| matrix | T4 | $0.54/h | 45 min | $0.41 |
+| matrix | L4 | $0.74/h | 50 min | $0.62 |
+| matrix | A100-40GB | $2.19/h | 40 min | $1.46 |
+| matrix | H100 | $4.29/h | 45 min | $3.22 |
+| kv | L4 | $0.74/h | 30 min | $0.37 |
+| spec, 8B | A100-40GB | $2.19/h | 30 min | $1.10 |
+| 8B on one GPU | L4 and A100-40GB | | 10 min each | $0.49 |
+| **Total** | | | | **about $8** |
+| optional matrix | B200 | $7.49/h | 25 min | $3.12 |
+
+## Run it on your own NVIDIA GPU
+
+```bash
+uv venv && source .venv/bin/activate
+uv pip install "vllm==0.35.0" matplotlib --torch-backend=auto
+vllm download-kernels    # optional: skips FlashInfer compiling its kernels on first use
+
+python bench/env_check.py
+python bench/attn_bench.py --tag my-gpu
+python bench/kv_bench.py --tag my-gpu
+python bench/spec_bench.py --tag my-gpu
+bench/serve_bench.sh Qwen/Qwen3-1.7B auto '' my-gpu
+```
+
+On a Turing card (T4, RTX 20xx) add `--dtype half` to the three Python benchmarks, and
+`SERVE_ARGS="--dtype half"` in front of `serve_bench.sh`.
+
+vLLM 0.33 and newer need NVIDIA driver 580+ (CUDA 13). On an older driver, 0.32.0 is the
+last version with a CUDA 12.9 build. It has to come from vLLM's own index, because the
+wheel on PyPI is CUDA 13 as well:
+
+```bash
+uv pip install "vllm==0.32.0" --extra-index-url https://wheels.vllm.ai/0.32.0/cu129 --torch-backend=cu129
+```
+
+On 0.32.0 the `suffix` methods also need `uv pip install arctic-inference`.
+
 ## Make the tables and charts
 
 ```bash
