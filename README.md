@@ -12,6 +12,7 @@ covering precision, attention backends, the KV cache and speculative decoding.
 | `bench/env_check.py` | Will vLLM start on this GPU, and which backends can it use? | Part 1 |
 | `bench/attn_bench.py` | dtypes × attention backends × FlashAttention versions, with a perplexity check | Parts 2 and 3 |
 | `bench/kv_bench.py` | No KV cache vs cache, static batching vs vLLM, prefix caching | Part 4 |
+| `bench/spec_bench.py` | Speculative decoding methods × prompt type × batch size | Part 5 |
 | `bench/report.py` | Turns `results/*.jsonl` into tables and charts | |
 | `modal/modal_bench.py` | Runs the scripts on Modal GPUs | |
 
@@ -25,6 +26,7 @@ covering precision, attention backends, the KV cache and speculative decoding.
   config does the same work.
 - Every attention run also measures **perplexity on a fixed passage**, so a dtype or kernel
   that changes the model's output shows up as a number.
+- Speculative decoding uses real prompts, because random tokens can't be predicted.
 
 ## Run it on Modal ($30 of free credit a month)
 
