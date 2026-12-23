@@ -260,7 +260,7 @@ def kv_tables(recs: list[dict]) -> str:
             order = sorted(paged, key=lambda r: (r["config"]["label"] != "vllm-paged", r["config"].get("hf_batch", 0)))
             for r in order:
                 st = r.get("status")
-                md.append(f"| {r['config']['label']} | {fmt(r.get('useful_tok_s'))} | {fmt(r.get('wall_s'))} | "
+                md.append(f"| {r['config']['label']} | {fmt_range(r, 'useful_tok_s', 0)} | {fmt(r.get('wall_s'))} | "
                           f"{fmt(r['wasted_fraction'] * 100, 0) + '%' if r.get('wasted_fraction') is not None else '-'} | "
                           f"{fmt(r.get('peak_mem_gib'), 2) if r.get('peak_mem_gib') else ('preallocated' if r['config']['label'] == 'vllm-paged' else '-')} | "
                           f"{'ok' if st == 'ok' else '✗ ' + str(st)} |")
@@ -282,8 +282,8 @@ def kv_tables(recs: list[dict]) -> str:
                     md.append(f"| {name} | ✗ | | | |")
                     continue
                 hr = r.get("prefix_cache_hit_rate")
-                md.append(f"| {name} | {fmt(r.get('ttft_cold_ms'))} | {fmt(r.get('ttft_warm_ms'))} | "
-                          f"{fmt(r.get('batch64_wall_s'), 2)} | {fmt(hr * 100 if hr is not None else None, 0)}% |")
+                md.append(f"| {name} | {fmt_range(r, 'ttft_cold_ms')} | {fmt_range(r, 'ttft_warm_ms')} | "
+                          f"{fmt_range(r, 'batch64_wall_s', 2)} | {fmt(hr * 100 if hr is not None else None, 0)}% |")
             md.append("")
     return "\n".join(md)
 

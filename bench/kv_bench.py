@@ -6,8 +6,9 @@ vLLM always uses a paged KV cache, and you can't switch either off. So the
 GPU, same model, same dtype. Three parts, each in fresh processes:
 
   nocache   HF generate() with use_cache=False vs use_cache=True, batch 1,
-            for growing output lengths. Without a cache every new token re-runs
-            attention over the whole sequence, so cost per token grows with length.
+            for growing output lengths up to 2,048 tokens. Without a cache every
+            new token re-runs the model over the whole sequence, so cost per token
+            grows with length. On short outputs the gap can be surprisingly small.
 
   paged     The same 128 requests (256-token prompts, output lengths drawn
             from 16..512) served three ways:
@@ -16,12 +17,14 @@ GPU, same model, same dtype. Three parts, each in fresh processes:
                             contiguous per-sequence cache), N = 8,16,32,64,128
               vllm          vLLM: paged KV cache + continuous batching
             We count only *useful* tokens (each request's target length) and
-            record peak memory. HF batch sizes that OOM are recorded too.
+            record peak memory. HF batch sizes that OOM are recorded too. vLLM is
+            timed --repeats times; an HF run takes minutes, so it is timed once.
 
   prefix    vLLM with enable_prefix_caching on vs off. 64 requests that share
             a 2,048-token prefix (think: a long system prompt or a RAG document)
-            plus a short unique suffix. Measures cold vs warm TTFT, batch time,
-            and the engine's own prefix-cache hit counters.
+            plus a short unique suffix. Measures cold vs warm TTFT (median over
+            several different prefixes), batch time, and the engine's own
+            prefix-cache hit counters for the batch.
 
 Examples
 --------
@@ -44,7 +47,9 @@ from common import (  # noqa: E402
     emit_result,
     gpu_info,
     gpu_label,
+    median,
     now_iso,
+    rate_stats,
     run_isolated,
     summarize_line,
 )
@@ -129,9 +134,13 @@ def worker_nocache(cfg: dict, rec: dict) -> None:
     gen(8, True)  # warm-up
     for use_cache in (True, False):
         for n in cfg["gen_lens"]:
-            t = gen(n, use_cache)
+            times = [gen(n, use_cache)]
+            while len(times) < cfg["repeats"] and sum(times) < 30:  # long runs average themselves out
+                times.append(gen(n, use_cache))
+            t = median(times)
             rec["runs"].append(
-                {"use_cache": use_cache, "new_tokens": n, "wall_s": round(t, 3), "ms_per_token": round(t / n * 1000, 2)}
+                {"use_cache": use_cache, "new_tokens": n, "wall_s": round(t, 3), "ms_per_token": round(t / n * 1000, 2),
+                 "samples": len(times)}
             )
             print(f"  use_cache={use_cache} n={n}: {t / n * 1000:.1f} ms/token", flush=True)
             if t > cfg["max_run_s"]:
@@ -198,12 +207,14 @@ def worker_vllm_paged(cfg: dict, rec: dict) -> None:
     prompts, targets = _workload(len(llm.get_tokenizer()))
     llm.generate([{"prompt_token_ids": prompts[0]}], SamplingParams(max_tokens=4), use_tqdm=False)
     params = [SamplingParams(max_tokens=n, temperature=0.0, ignore_eos=True) for n in targets]
-    t0 = time.perf_counter()
-    outs = llm.generate([{"prompt_token_ids": p} for p in prompts], params, use_tqdm=False)
-    wall = time.perf_counter() - t0
+    walls = []
+    for _ in range(cfg["repeats"]):
+        t0 = time.perf_counter()
+        outs = llm.generate([{"prompt_token_ids": p} for p in prompts], params, use_tqdm=False)
+        walls.append(time.perf_counter() - t0)
     useful = sum(len(o.outputs[0].token_ids) for o in outs)
-    rec.update({"wall_s": round(wall, 2), "useful_tokens": useful, "generated_tokens": useful,
-                "wasted_fraction": 0.0, "useful_tok_s": round(useful / wall, 1)})
+    rec.update({"wall_s": round(median(walls), 2), "useful_tokens": useful, "generated_tokens": useful,
+                "wasted_fraction": 0.0, **rate_stats("useful_tok_s", useful, walls)})
 
 
 def worker_prefix(cfg: dict, rec: dict) -> None:
@@ -220,37 +231,49 @@ def worker_prefix(cfg: dict, rec: dict) -> None:
     )
     rng = random.Random(11)
     hi = min(len(llm.get_tokenizer()) - 1, 30000)
-    prefix = [rng.randint(1000, hi) for _ in range(2048)]
+    prefixes = [[rng.randint(1000, hi) for _ in range(2048)] for _ in range(max(5, cfg["repeats"]))]
 
-    def req(seed: int) -> dict:
+    def req(prefix: list[int], seed: int) -> dict:
         r = random.Random(seed)
         return {"prompt_token_ids": prefix + [r.randint(1000, hi) for _ in range(32)]}
 
     one = SamplingParams(max_tokens=1, temperature=0.0)
     llm.generate([{"prompt_token_ids": [rng.randint(1000, hi) for _ in range(64)]}], one, use_tqdm=False)  # warm-up
 
-    t = time.perf_counter()
-    llm.generate([req(1)], one, use_tqdm=False)
-    rec["ttft_cold_ms"] = round((time.perf_counter() - t) * 1000, 1)
-    t = time.perf_counter()
-    llm.generate([req(2)], one, use_tqdm=False)
-    rec["ttft_warm_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    def timed(reqs: list[dict], params) -> float:
+        t = time.perf_counter()
+        llm.generate(reqs, params, use_tqdm=False)
+        return time.perf_counter() - t
 
-    batch = [req(100 + i) for i in range(64)]
-    t = time.perf_counter()
-    llm.generate(batch, SamplingParams(max_tokens=32, temperature=0.0, ignore_eos=True), use_tqdm=False)
-    rec["batch64_wall_s"] = round(time.perf_counter() - t, 3)
+    def counters() -> tuple[float, float]:
+        q = h = 0
+        try:
+            for m in llm.get_metrics():
+                if m.name == "vllm:prefix_cache_queries":
+                    q += m.value
+                elif m.name == "vllm:prefix_cache_hits":
+                    h += m.value
+        except Exception:  # noqa: BLE001
+            pass
+        return q, h
 
-    q = h = 0
-    try:
-        for m in llm.get_metrics():
-            if m.name == "vllm:prefix_cache_queries":
-                q += m.value
-            elif m.name == "vllm:prefix_cache_hits":
-                h += m.value
-    except Exception:  # noqa: BLE001
-        pass
-    rec["prefix_cache_hit_rate"] = round(h / q, 3) if q else None
+    # Every prefix is new the first time (cold) and cached the second time (warm).
+    cold, warm = [], []
+    for i, prefix in enumerate(prefixes):
+        cold.append(timed([req(prefix, 2 * i)], one) * 1000)
+        warm.append(timed([req(prefix, 2 * i + 1)], one) * 1000)
+    for name, xs in (("ttft_cold_ms", cold), ("ttft_warm_ms", warm)):
+        rec[name] = round(median(xs), 1)
+        rec[f"{name}_range"] = [round(min(xs), 1), round(max(xs), 1)]
+
+    # The batch shares the first prefix. New suffixes every round, so only the prefix can hit.
+    q0, h0 = counters()
+    many = SamplingParams(max_tokens=32, temperature=0.0, ignore_eos=True)
+    walls = [timed([req(prefixes[0], 1000 * (r + 1) + i) for i in range(64)], many) for r in range(cfg["repeats"])]
+    q1, h1 = counters()
+    rec["batch64_wall_s"] = round(median(walls), 3)
+    rec["batch64_wall_s_range"] = [round(min(walls), 3), round(max(walls), 3)]
+    rec["prefix_cache_hit_rate"] = round((h1 - h0) / (q1 - q0), 3) if q1 > q0 else None
 
 
 WORKERS = {
@@ -290,10 +313,11 @@ def main() -> None:
     ap.add_argument("--model", default="Qwen/Qwen3-1.7B")
     ap.add_argument("--parts", default="nocache,paged,prefix")
     ap.add_argument("--dtype", default="auto", help="half on T4")
-    ap.add_argument("--gen-lens", default="32,64,128,256,512")
+    ap.add_argument("--gen-lens", default="32,128,512,1024,2048")
     ap.add_argument("--hf-batches", default="8,16,32,64,128")
-    ap.add_argument("--max-run-s", type=float, default=180, help="stop a no-cache series once a run takes this long")
+    ap.add_argument("--max-run-s", type=float, default=300, help="stop a no-cache series once a run takes this long")
     ap.add_argument("--gpu-mem", type=float, default=0.85)
+    ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--device", default="cuda", help="HF parts only: cuda, cpu or mps (vLLM parts need CUDA)")
     ap.add_argument("--tag", default="")
     ap.add_argument("--out", default="results/kv.jsonl")
@@ -307,7 +331,7 @@ def main() -> None:
     info = gpu_info()
     tag = args.tag or gpu_label(info)
     print(f"GPU: {gpu_label(info)} | vLLM {info.get('vllm')} | tag={tag}")
-    base = dict(model=args.model, dtype=args.dtype, gpu_mem=args.gpu_mem, device=args.device)
+    base = dict(model=args.model, dtype=args.dtype, gpu_mem=args.gpu_mem, device=args.device, repeats=args.repeats)
     jobs: list[dict] = []
     parts = _csv(args.parts)
     if "nocache" in parts:
