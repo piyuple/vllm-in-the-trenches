@@ -3,7 +3,9 @@
 
 Sweep dimensions (every combination runs in a fresh process):
 
-  --backends        auto, FLASH_ATTN, FLASHINFER, TRITON_ATTN, FLEX_ATTENTION
+  --backends        auto, FLASH_ATTN, FLASH_ATTN:2, FLASH_ATTN:3, FLASH_ATTN:4,
+                    FLASHINFER, TRITON_ATTN, FLEX_ATTENTION
+                    ("FLASH_ATTN:3" forces FlashAttention version 3, etc.)
   --dtypes          half, bfloat16, float32, auto
 
 Workloads per combination:
@@ -23,6 +25,10 @@ Examples
   # Kaggle T4: try everything, keep the failures
   python bench/attn_bench.py --dtypes half,bfloat16,float32 \
       --backends auto,FLASH_ATTN,FLASHINFER,TRITON_ATTN,FLEX_ATTENTION --tag kaggle-t4
+
+  # Hopper (H100/H200) is the only generation where FA2, FA3 and FA4 can all run
+  python bench/attn_bench.py --dtypes bfloat16 \
+      --backends FLASH_ATTN:2,FLASH_ATTN:3,FLASH_ATTN:4,FLASHINFER,TRITON_ATTN --tag modal-h100
 """
 
 from __future__ import annotations
@@ -98,6 +104,13 @@ def _perplexity(llm, SamplingParams) -> float | None:
     return round(math.exp(nll / n), 4) if n else None
 
 
+def _parse_backend(spec: str) -> tuple[str, int | None]:
+    if ":" in spec:
+        name, ver = spec.split(":", 1)
+        return name, int(ver)
+    return spec, None
+
+
 def worker(cfg: dict) -> None:
     rec: dict = {"status": "ok", "started": now_iso()}
     t0 = time.perf_counter()
@@ -113,8 +126,10 @@ def worker(cfg: dict) -> None:
             max_num_seqs=max(64, cfg["batch_n"]),
             seed=0,
         )
-        backend = cfg["backend"]
-        if backend != "auto":
+        backend, fa_version = _parse_backend(cfg["backend"])
+        if fa_version is not None:
+            kwargs["attention_config"] = {"backend": backend, "flash_attn_version": fa_version}
+        elif backend != "auto":
             kwargs["attention_backend"] = backend
         llm = LLM(**kwargs)
         rec["init_s"] = round(time.perf_counter() - t0, 1)
@@ -186,7 +201,7 @@ def main() -> None:
     ap.add_argument(
         "--backends",
         default="auto,FLASH_ATTN,FLASHINFER,TRITON_ATTN,FLEX_ATTENTION",
-        help="comma list; 'auto' lets vLLM pick",
+        help="comma list; 'auto' lets vLLM pick; FLASH_ATTN:3 forces FA3",
     )
     ap.add_argument("--dtypes", "--dtype", dest="dtypes", default="auto", help="e.g. half,bfloat16,float32")
     ap.add_argument("--max-model-len", type=int, default=8192)
@@ -217,7 +232,7 @@ def main() -> None:
     script = str(Path(__file__).resolve())
     log_dir = Path(args.out).parent / "logs"
     for backend, dtype in combos:
-        label = backend
+        label = backend.replace(":", "-fa")
         label += f"-{dtype}" if multi_dtype or dtype != "auto" else ""
         cfg = dict(
             run_id=f"attn-{tag}-{label}-{int(time.time())}".replace(" ", "_"),

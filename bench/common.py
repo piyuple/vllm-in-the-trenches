@@ -50,6 +50,10 @@ INTERESTING_LOG_PATTERNS = [
     r"[Cc]ustom all-?reduce.*",
     r"NCCL.*(?:error|WARN).*",
     r"Prefix cache hit rate: [\d.]+%",
+    r"Using FlashAttention version \S+",
+    r"FlashAttention \d is not supported \(.*",
+    r"Cannot use FA version .*",
+    r"FA\d .*(?:defaulting|upgrading).*",
 ]
 
 
@@ -158,6 +162,11 @@ def reported_kv_tokens(text: str) -> int | None:
     return int(m.group(1).replace(",", "")) if m else None
 
 
+def reported_fa_version(text: str) -> str | None:
+    m = re.search(r"Using FlashAttention version (\d)", text)
+    return m.group(1) if m else None
+
+
 def failure_reason(rec: dict) -> str:
     """The most useful line about why a run failed.
 
@@ -242,6 +251,7 @@ def run_isolated(script: str, cfg: dict, log_dir: str | Path, timeout_s: int) ->
             "returncode": rc,
             "process_wall_s": round(wall, 2),
             "backend_reported": reported_backend(combined),
+            "fa_version_reported": reported_fa_version(combined),
             "kv_cache_tokens": reported_kv_tokens(combined),
             "log_highlights": extract_log_highlights(combined),
             "log_file": str(log_path),
@@ -258,6 +268,8 @@ def summarize_line(rec: dict) -> str:
     if rec.get("status") != "ok":
         return f"[{rec.get('status')}] {label}: {failure_reason(rec)[:200]}"
     bits = [f"[ok] {label} (backend={rec.get('backend_reported')})"]
+    if rec.get("fa_version_reported"):
+        bits.append(f"fa={rec['fa_version_reported']}")
     for k in ("init_s", "ppl", "decode_itl_ms", "batch_out_tok_s", "prefill_tok_s", "out_tok_s", "acceptance_len",
               "useful_tok_s", "peak_mem_gib", "wasted_fraction", "ttft_cold_ms", "ttft_warm_ms",
               "batch64_wall_s", "prefix_cache_hit_rate"):
