@@ -4,7 +4,7 @@
   python bench/report.py
   python bench/report.py --charts-dir content/posts/vllm-in-the-trenches/
 
-Reads results/attn.jsonl and results/kv.jsonl (any that exist).
+Reads results/attn.jsonl, results/kv.jsonl and results/spec.jsonl (any that exist).
 Writes results/report.md and PNG charts.
 """
 
@@ -244,6 +244,63 @@ def kv_tables(recs: list[dict]) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Speculative decoding
+# --------------------------------------------------------------------------- #
+def spec_tables(recs: list[dict]) -> str:
+    recs = latest(recs)
+    by_tag = defaultdict(dict)
+    for r in recs:
+        by_tag[r["tag"]][r["config"]["label"]] = r
+    md = ["## Speculative decoding\n"]
+    for tag, methods in by_tag.items():
+        base = methods.get("baseline")
+        base_runs = {}
+        if base and base.get("status") == "ok":
+            base_runs = {(x["temperature"], x["category"], x["concurrency"]): x for x in base["runs"]}
+        any_rec = next(iter(methods.values()))
+        md.append(f"### {tag} · {gpu_of(any_rec)}  \nmodel `{any_rec['config']['model']}`, "
+                  f"vLLM `{any_rec.get('env', {}).get('vllm')}`\n")
+        md.append("Speedup = output tok/s relative to baseline at the same batch size. AL = mean acceptance length.\n")
+        levels = sorted({x["concurrency"] for m in methods.values() if m.get("status") == "ok" for x in m["runs"]})
+        cats = ["edit", "extract", "chat", "math"]
+        md += ["| Method | Category | " + " | ".join(f"c={c}" for c in levels) + " | AL (c=1) |",
+               "|---|---|" + "---:|" * (len(levels) + 1)]
+        for name, r in methods.items():
+            if name == "baseline":
+                continue
+            if r.get("status") != "ok":
+                md.append(f"| {name} | ✗ {r.get('status')} | `{fail_reason(r)[:120]}` |" + " |" * len(levels))
+                continue
+            runs = {(x["temperature"], x["category"], x["concurrency"]): x for x in r["runs"]}
+            temps = sorted({k[0] for k in runs})
+            for t in temps:
+                for cat in cats:
+                    cells = []
+                    for c in levels:
+                        x, b = runs.get((t, cat, c)), base_runs.get((t, cat, c))
+                        cells.append(f"{x['out_tok_s'] / b['out_tok_s']:.2f}×" if x and b else (fmt(x["out_tok_s"]) if x else "-"))
+                    al = runs.get((t, cat, 1), {}).get("acceptance_len")
+                    tl = f" (T={t})" if len(temps) > 1 else ""
+                    md.append(f"| {name}{tl} | {cat} | " + " | ".join(cells) + f" | {fmt(al, 2)} |")
+        if base_runs:
+            md.append("\n**Greedy output identical to baseline? (c=1, T=0)**\n")
+            for name, r in methods.items():
+                if name == "baseline" or r.get("status") != "ok":
+                    continue
+                same = total = 0
+                for x in r["runs"]:
+                    b = base_runs.get((x["temperature"], x["category"], x["concurrency"]))
+                    if x.get("texts") and b and b.get("texts"):
+                        for a, bb in zip(x["texts"], b["texts"]):
+                            total += 1
+                            same += a == bb
+                if total:
+                    md.append(f"- `{name}`: {same}/{total} prompts identical (first 400 chars)")
+        md.append("")
+    return "\n".join(md)
+
+
+# --------------------------------------------------------------------------- #
 # Charts
 # --------------------------------------------------------------------------- #
 def _style(ax, title, ylabel):
@@ -281,7 +338,7 @@ def _grouped(plt, groups, series, value, title, unit, path):
     return str(path)
 
 
-def charts(attn, kv, outdir: Path) -> list[str]:
+def charts(attn, kv, spec, outdir: Path) -> list[str]:
     try:
         import matplotlib  # noqa: PLC0415
 
@@ -362,6 +419,34 @@ def charts(attn, kv, outdir: Path) -> list[str]:
             fig.savefig(p, bbox_inches="tight")
             plt.close(fig)
             made.append(str(p))
+    spec = latest(spec)
+    for tag in sorted({r["tag"] for r in spec}):
+        methods = {r["config"]["label"]: r for r in spec if r["tag"] == tag and r.get("status") == "ok"}
+        base = methods.pop("baseline", None)
+        if not base or not methods:
+            continue
+        b = {(x["category"], x["concurrency"]): x["out_tok_s"] for x in base["runs"] if x["temperature"] == 0.0}
+        levels = sorted({k[1] for k in b})
+        cats = ["edit", "extract", "chat", "math"]
+        fig, axes = plt.subplots(1, len(levels), figsize=(4 * len(levels), 3.8), dpi=150, sharey=True)
+        axes = axes if len(levels) > 1 else [axes]
+        width = 0.8 / len(methods)
+        for ax, c in zip(axes, levels):
+            for i, (name, r) in enumerate(methods.items()):
+                runs = {(x["category"], x["concurrency"]): x["out_tok_s"] for x in r["runs"] if x["temperature"] == 0.0}
+                vals = [runs.get((cat, c), 0) / b[(cat, c)] if b.get((cat, c)) else 0 for cat in cats]
+                ax.bar([j + i * width for j in range(len(cats))], vals, width * 0.92, color=SERIES[i % len(SERIES)], label=name)
+            ax.axhline(1.0, color=TEXT2, linewidth=1, linestyle="--")
+            ax.set_xticks([j + 0.4 - width / 2 for j in range(len(cats))], cats)
+            _style(ax, f"batch size {c}", "speedup vs no speculation" if c == levels[0] else "")
+        axes[0].legend(frameon=False, fontsize=8, loc="upper left", bbox_to_anchor=(0, -0.12), ncol=len(methods))
+        fig.suptitle(f"Speculative decoding speedup, {tag}", x=0.02, ha="left", color=TEXT, fontsize=12)
+        fig.tight_layout()
+        p = outdir / f"spec-{tag.replace(' ', '_')}.png"
+        fig.savefig(p, bbox_inches="tight")
+        plt.close(fig)
+        made.append(str(p))
+
     return made
 
 
@@ -380,10 +465,13 @@ def main() -> None:
     kv = load(res / "kv.jsonl")
     if kv:
         parts.append(kv_tables(kv))
+    spec = load(res / "spec.jsonl")
+    if spec:
+        parts.append(spec_tables(spec))
     report = "\n\n".join(parts) or "No results yet."
     (res / "report.md").write_text(report + "\n")
     print(report)
-    made = charts(attn, kv, out)
+    made = charts(attn, kv, spec, out)
     for m in made:
         print("chart:", m)
 
