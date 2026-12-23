@@ -1,0 +1,12 @@
+# Raw logs stay local. results/*.jsonl, results/report.md and results/charts/ are committed:
+# they are the evidence behind every number in the post.
+results/logs/
+results/serve/*.log
+kaggle_out/
+modal_out/
+*.zip
+
+__pycache__/
+.venv/
+.ruff_cache/
+.ipynb_checkpoints/
