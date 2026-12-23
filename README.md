@@ -37,6 +37,9 @@ modal run modal/modal_bench.py::env --gpu T4
 # dtype × backend × FlashAttention version, one container per GPU
 modal run modal/modal_bench.py::matrix --gpus T4,L4,A100-40GB,H100
 modal run modal/modal_bench.py::matrix --gpus B200    # optional and pricey
+
+# KV cache
+modal run modal/modal_bench.py::main --gpu L4 --suite kv --extra "--dtype bfloat16"
 ```
 
 Results are appended to `results/` on your machine. Full logs stay in the Modal Volume

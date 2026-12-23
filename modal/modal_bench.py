@@ -14,6 +14,9 @@ Run everything from the repo root:
     # The same sweep on a single GPU
     modal run modal/modal_bench.py::main --gpu L4 --suite attn
 
+    # KV cache experiments (no cache vs cache, HF static vs vLLM paged, prefix caching)
+    modal run modal/modal_bench.py::main --gpu L4 --suite kv --extra "--dtype bfloat16"
+
 Results are appended to ./results/<suite>.jsonl on your machine, next to the Kaggle
 results, so bench/report.py sees everything. A copy (plus full logs) stays in the
 Modal Volume "vllm-trenches-results", so a dropped connection doesn't lose a paid run:
@@ -94,7 +97,7 @@ def run_bench(script: str, args: list[str], run_name: str) -> dict:
     return {"lines": lines, "tail": "".join(tail), "returncode": returncode}
 
 
-SCRIPTS = {"attn": "attn_bench.py"}
+SCRIPTS = {"attn": "attn_bench.py", "kv": "kv_bench.py"}
 
 # What to sweep on each GPU. Forced FlashAttention versions a GPU can't run are kept on
 # purpose: the refusal (or silent fallback) is a result, and it fails fast.

@@ -4,7 +4,7 @@
   python bench/report.py
   python bench/report.py --charts-dir content/posts/vllm-in-the-trenches/
 
-Reads results/attn.jsonl.
+Reads results/attn.jsonl and results/kv.jsonl (any that exist).
 Writes results/report.md and PNG charts.
 """
 
@@ -185,6 +185,65 @@ def cross_gpu_tables(recs: list[dict]) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# KV cache
+# --------------------------------------------------------------------------- #
+def kv_tables(recs: list[dict]) -> str:
+    recs = latest(recs)
+    md = ["## KV cache\n"]
+    for tag in sorted({r["tag"] for r in recs}):
+        rows = {r["config"]["label"]: r for r in recs if r["tag"] == tag}
+        any_r = next(iter(rows.values()))
+        md.append(f"### {tag} · {gpu_of(any_r)} · `{any_r['config']['model']}` ({any_r['config']['dtype']})\n")
+
+        nc = rows.get("hf-nocache-vs-cache")
+        if nc and nc.get("status") == "ok":
+            by = {(x["use_cache"], x["new_tokens"]): x for x in nc["runs"]}
+            md.append("**No KV cache vs KV cache** (HF transformers, batch 1, 128-token prompt)\n")
+            md += ["| New tokens | With cache (ms/token) | Without cache (ms/token) | Slowdown |", "|---:|---:|---:|---:|"]
+            for n in sorted({k[1] for k in by}):
+                a, b = by.get((True, n)), by.get((False, n))
+                ratio = f"{b['ms_per_token'] / a['ms_per_token']:.1f}×" if a and b else "-"
+                md.append(f"| {n} | {fmt(a and a['ms_per_token'], 2)} | {fmt(b and b['ms_per_token'], 2)} | {ratio} |")
+            md.append("")
+
+        paged = [r for lab, r in rows.items() if lab.startswith(("hf-static", "vllm-paged"))]
+        if paged:
+            md.append("**Static batching + contiguous cache (HF) vs paged cache + continuous batching (vLLM)**  \n"
+                      "128 requests, 256-token prompts, output lengths 16–512\n")
+            md += ["| Setup | Useful tok/s | Wall (s) | Wasted decode work | Peak mem (GiB) | Status |",
+                   "|---|---:|---:|---:|---:|---|"]
+            order = sorted(paged, key=lambda r: (r["config"]["label"] != "vllm-paged", r["config"].get("hf_batch", 0)))
+            for r in order:
+                st = r.get("status")
+                md.append(f"| {r['config']['label']} | {fmt(r.get('useful_tok_s'))} | {fmt(r.get('wall_s'))} | "
+                          f"{fmt(r['wasted_fraction'] * 100, 0) + '%' if r.get('wasted_fraction') is not None else '-'} | "
+                          f"{fmt(r.get('peak_mem_gib'), 2) if r.get('peak_mem_gib') else ('preallocated' if r['config']['label'] == 'vllm-paged' else '-')} | "
+                          f"{'ok' if st == 'ok' else '✗ ' + str(st)} |")
+            vl = rows.get("vllm-paged")
+            if vl:
+                caps = [h for h in vl.get("log_highlights", []) if "KV cache size" in h]
+                md += [f"\nvLLM log: `{c}`" for c in caps[:2]]
+            md.append("")
+
+        on, off = rows.get("prefix-cache-on"), rows.get("prefix-cache-off")
+        if on or off:
+            md.append("**Prefix caching** (64 requests sharing a 2,048-token prefix)\n")
+            md += ["| Prefix caching | Cold TTFT (ms) | Warm TTFT (ms) | Batch-64 wall (s) | Hit rate |",
+                   "|---|---:|---:|---:|---:|"]
+            for name, r in (("off", off), ("on", on)):
+                if not r:
+                    continue
+                if r.get("status") != "ok":
+                    md.append(f"| {name} | ✗ | | | |")
+                    continue
+                hr = r.get("prefix_cache_hit_rate")
+                md.append(f"| {name} | {fmt(r.get('ttft_cold_ms'))} | {fmt(r.get('ttft_warm_ms'))} | "
+                          f"{fmt(r.get('batch64_wall_s'), 2)} | {fmt(hr * 100 if hr is not None else None, 0)}% |")
+            md.append("")
+    return "\n".join(md)
+
+
+# --------------------------------------------------------------------------- #
 # Charts
 # --------------------------------------------------------------------------- #
 def _style(ax, title, ylabel):
@@ -222,7 +281,7 @@ def _grouped(plt, groups, series, value, title, unit, path):
     return str(path)
 
 
-def charts(attn, outdir: Path) -> list[str]:
+def charts(attn, kv, outdir: Path) -> list[str]:
     try:
         import matplotlib  # noqa: PLC0415
 
@@ -262,6 +321,47 @@ def charts(attn, outdir: Path) -> list[str]:
                                   ("batch_out_tok_s", "FlashAttention versions: batch-64 output tokens per second")):
                 made.append(_grouped(plt, ftags, versions, val(metric), title, "tokens/s", outdir / f"fa-{metric}.png"))
 
+    kv = latest(kv)
+    for tag in sorted({r["tag"] for r in kv}):
+        nc = next((r for r in kv if r["tag"] == tag and r["config"]["label"] == "hf-nocache-vs-cache"
+                   and r.get("status") == "ok"), None)
+        if nc:
+            fig, ax = plt.subplots(figsize=(7, 4), dpi=150)
+            for i, flag in enumerate((True, False)):
+                pts = sorted((x["new_tokens"], x["ms_per_token"]) for x in nc["runs"] if x["use_cache"] == flag)
+                if pts:
+                    ax.plot([p[0] for p in pts], [p[1] for p in pts], color=SERIES[i], linewidth=2, marker="o",
+                            markersize=5, label="with KV cache" if flag else "without KV cache")
+                    ax.annotate("with KV cache" if flag else "without KV cache", pts[-1], color=TEXT2, fontsize=8,
+                                xytext=(4, 0), textcoords="offset points", va="center")
+            ax.set_xscale("log", base=2)
+            _style(ax, f"Cost per generated token, {tag}", "ms per token")
+            ax.set_xlabel("tokens generated", color=TEXT2)
+            ax.legend(frameon=False, fontsize=8, loc="upper left")
+            fig.tight_layout()
+            p = outdir / f"kv-nocache-{tag.replace(' ', '_')}.png"
+            fig.savefig(p, bbox_inches="tight")
+            plt.close(fig)
+            made.append(str(p))
+        paged = [r for r in kv if r["tag"] == tag and r["config"]["label"].startswith(("hf-static", "vllm-paged"))
+                 and r.get("status") == "ok"]
+        if paged:
+            paged.sort(key=lambda r: (r["config"]["label"] != "vllm-paged", r["config"].get("hf_batch", 0)))
+            fig, ax = plt.subplots(figsize=(8, 4), dpi=150)
+            labs = [r["config"]["label"] for r in paged]
+            vals = [r["useful_tok_s"] for r in paged]
+            cols = [SERIES[0] if lab == "vllm-paged" else SERIES[1] for lab in labs]
+            bars = ax.bar(range(len(labs)), vals, 0.7, color=cols)
+            for b, v in zip(bars, vals):
+                ax.annotate(f"{v:,.0f}", (b.get_x() + b.get_width() / 2, v), ha="center", va="bottom", fontsize=7,
+                            color=TEXT2, xytext=(0, 2), textcoords="offset points")
+            ax.set_xticks(range(len(labs)), labs, rotation=20)
+            _style(ax, f"Useful output tokens/s, same 128 requests, {tag}", "tokens/s")
+            fig.tight_layout()
+            p = outdir / f"kv-paged-{tag.replace(' ', '_')}.png"
+            fig.savefig(p, bbox_inches="tight")
+            plt.close(fig)
+            made.append(str(p))
     return made
 
 
@@ -277,10 +377,13 @@ def main() -> None:
     attn = load(res / "attn.jsonl")
     if attn:
         parts += [attn_tables(attn), cross_gpu_tables(attn)]
+    kv = load(res / "kv.jsonl")
+    if kv:
+        parts.append(kv_tables(kv))
     report = "\n\n".join(parts) or "No results yet."
     (res / "report.md").write_text(report + "\n")
     print(report)
-    made = charts(attn, out)
+    made = charts(attn, kv, out)
     for m in made:
         print("chart:", m)
 
