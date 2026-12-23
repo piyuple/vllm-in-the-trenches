@@ -11,6 +11,7 @@ covering precision, attention backends, the KV cache and speculative decoding.
 | `bench/common.py` | Shared helpers. Not run directly | |
 | `bench/env_check.py` | Will vLLM start on this GPU, and which backends can it use? | Part 1 |
 | `bench/attn_bench.py` | dtypes × attention backends × FlashAttention versions, with a perplexity check | Parts 2 and 3 |
+| `bench/report.py` | Turns `results/*.jsonl` into tables and charts | |
 | `modal/modal_bench.py` | Runs the scripts on Modal GPUs | |
 
 ## How it works
@@ -31,4 +32,11 @@ pip install modal && modal setup
 
 # First: which driver, CUDA and vLLM do we get?
 modal run modal/modal_bench.py::env --gpu T4
+```
+
+## Make the tables and charts
+
+```bash
+pip install matplotlib
+python bench/report.py    # writes results/report.md and results/charts/
 ```
