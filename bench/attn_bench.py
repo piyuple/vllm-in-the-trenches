@@ -7,6 +7,7 @@ Sweep dimensions (every combination runs in a fresh process):
                     FLASHINFER, TRITON_ATTN, FLEX_ATTENTION
                     ("FLASH_ATTN:3" forces FlashAttention version 3, etc.)
   --dtypes          half, bfloat16, float32, auto
+  --eager           false,true   (CUDA graphs + torch.compile vs plain eager)
 
 Workloads per combination:
 
@@ -122,6 +123,7 @@ def worker(cfg: dict) -> None:
             dtype=cfg["dtype"],
             max_model_len=cfg["max_model_len"],
             gpu_memory_utilization=cfg["gpu_mem"],
+            enforce_eager=cfg["enforce_eager"],
             enable_prefix_caching=False,
             max_num_seqs=max(64, cfg["batch_n"]),
             seed=0,
@@ -204,6 +206,7 @@ def main() -> None:
         help="comma list; 'auto' lets vLLM pick; FLASH_ATTN:3 forces FA3",
     )
     ap.add_argument("--dtypes", "--dtype", dest="dtypes", default="auto", help="e.g. half,bfloat16,float32")
+    ap.add_argument("--eager", default="false", help="comma list of true/false for enforce_eager")
     ap.add_argument("--max-model-len", type=int, default=8192)
     ap.add_argument("--gpu-mem", type=float, default=0.85)
     ap.add_argument("--repeats", type=int, default=3)
@@ -226,20 +229,23 @@ def main() -> None:
         itertools.product(
             _csv(args.backends),
             _csv(args.dtypes),
+            [x.lower() == "true" for x in _csv(args.eager)],
         )
     )
     multi_dtype = len(_csv(args.dtypes)) > 1
     script = str(Path(__file__).resolve())
     log_dir = Path(args.out).parent / "logs"
-    for backend, dtype in combos:
+    for backend, dtype, eager in combos:
         label = backend.replace(":", "-fa")
         label += f"-{dtype}" if multi_dtype or dtype != "auto" else ""
+        label += "-eager" if eager else ""
         cfg = dict(
             run_id=f"attn-{tag}-{label}-{int(time.time())}".replace(" ", "_"),
             label=label,
             model=args.model,
             backend=backend,
             dtype=dtype,
+            enforce_eager=eager,
             max_model_len=args.max_model_len,
             gpu_mem=args.gpu_mem,
             repeats=args.repeats,
