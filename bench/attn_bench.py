@@ -125,6 +125,7 @@ def worker(cfg: dict) -> None:
             dtype=cfg["dtype"],
             max_model_len=cfg["max_model_len"],
             gpu_memory_utilization=cfg["gpu_mem"],
+            tensor_parallel_size=cfg["tp"],
             enforce_eager=cfg["enforce_eager"],
             enable_prefix_caching=False,
             kv_cache_dtype=cfg["kv_cache_dtype"],
@@ -214,6 +215,7 @@ def main() -> None:
     ap.add_argument("--eager", default="false", help="comma list of true/false for enforce_eager")
     ap.add_argument("--kv-cache-dtypes", default="auto")
     ap.add_argument("--block-sizes", default="auto", help="PagedAttention block size(s), e.g. auto,16,32,128")
+    ap.add_argument("--tp", type=int, default=1, help="tensor parallel size (number of GPUs)")
     ap.add_argument("--max-model-len", type=int, default=8192)
     ap.add_argument("--gpu-mem", type=float, default=0.85)
     ap.add_argument("--repeats", type=int, default=3)
@@ -259,6 +261,7 @@ def main() -> None:
             enforce_eager=eager,
             kv_cache_dtype=kvd,
             block_size=bs,
+            tp=args.tp,
             max_model_len=args.max_model_len,
             gpu_mem=args.gpu_mem,
             repeats=args.repeats,

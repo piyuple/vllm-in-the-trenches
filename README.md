@@ -46,6 +46,12 @@ modal run modal/modal_bench.py::main --gpu L4 --suite kv --extra "--dtype bfloat
 # Speculative decoding
 modal run modal/modal_bench.py::main --gpu A100-40GB --suite spec --model Qwen/Qwen3-8B \
     --extra "--methods baseline,ngram,eagle3 --eagle3-model RedHatAI/Qwen3-8B-speculator.eagle3"
+
+# Qwen3-8B on one GPU, to compare with two T4s
+modal run modal/modal_bench.py::main --gpu L4 --suite attn --model Qwen/Qwen3-8B --tag modal-l4-8b \
+    --extra "--dtypes bfloat16 --backends auto --max-model-len 4096 --prefill-in 3500"
+modal run modal/modal_bench.py::main --gpu A100-40GB --suite attn --model Qwen/Qwen3-8B --tag modal-a100-8b \
+    --extra "--dtypes bfloat16 --backends auto --max-model-len 4096 --prefill-in 3500"
 ```
 
 Results are appended to `results/` on your machine. Full logs stay in the Modal Volume
