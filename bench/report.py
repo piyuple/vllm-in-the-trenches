@@ -83,17 +83,17 @@ def silent_fallback(r: dict) -> bool:
 # --------------------------------------------------------------------------- #
 # Attention
 # --------------------------------------------------------------------------- #
-HEAD = ("| Run | Backend used | FA ver. | Init (s) | TTFT (ms) | ITL (ms) | Batch-64 tok/s | Prefill tok/s | KV cache (tokens) | PPL |\n"
-        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|")
+HEAD = ("| Run | Backend used | FA ver. | Init (s) | Compile (s) | TTFT (ms) | ITL (ms) | Batch-64 tok/s | Prefill tok/s | KV cache (tokens) | PPL |\n"
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
 
 
 def attn_row(r: dict) -> str:
     lab = r["config"]["label"]
     if r.get("status") != "ok":
-        return f"| {lab} | ✗ {r.get('status')} | | | | | | | | |"
+        return f"| {lab} | ✗ {r.get('status')} | | | | | | | | | |"
     return (
         f"| {lab} | `{r.get('backend_reported') or '?'}` | {r.get('fa_version_reported') or '-'} | "
-        f"{fmt(r.get('init_s'))} | {fmt(r.get('decode_ttft_ms'))} | {fmt(r.get('decode_itl_ms'), 2)} | "
+        f"{fmt(r.get('init_s'))} | {fmt(r.get('compile_s'))} | {fmt(r.get('decode_ttft_ms'))} | {fmt(r.get('decode_itl_ms'), 2)} | "
         f"{fmt(r.get('batch_out_tok_s'))} | {fmt(r.get('prefill_tok_s'), 0)} | {fmt(r.get('kv_cache_tokens'))} | "
         f"{fmt(r.get('ppl'), 3)} |"
     )

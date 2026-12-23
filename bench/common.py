@@ -38,7 +38,7 @@ INTERESTING_LOG_PATTERNS = [
     r"GPU KV cache size: .*",
     r"Available KV cache memory: .*",
     r"Graph capturing finished in .*",
-    r"torch\.compile takes .*",
+    r"torch\.compile (?:took|takes) .*",
     r"Model loading took .*",
     r"init engine .* took .*",
     r"CUDA out of memory.*",
@@ -162,6 +162,12 @@ def reported_kv_tokens(text: str) -> int | None:
     return int(m.group(1).replace(",", "")) if m else None
 
 
+def reported_compile_s(text: str) -> float | None:
+    """torch.compile time. It is part of init, and nearly zero when vLLM's disk cache is warm."""
+    m = re.search(r"torch\.compile (?:took|takes) ([\d.]+) s", text)
+    return float(m.group(1)) if m else None
+
+
 def reported_fa_version(text: str) -> str | None:
     m = re.search(r"Using FlashAttention version (\d)", text)
     return m.group(1) if m else None
@@ -253,6 +259,7 @@ def run_isolated(script: str, cfg: dict, log_dir: str | Path, timeout_s: int) ->
             "backend_reported": reported_backend(combined),
             "fa_version_reported": reported_fa_version(combined),
             "kv_cache_tokens": reported_kv_tokens(combined),
+            "compile_s": reported_compile_s(combined),
             "log_highlights": extract_log_highlights(combined),
             "log_file": str(log_path),
         }
