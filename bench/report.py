@@ -291,6 +291,18 @@ def kv_tables(recs: list[dict]) -> str:
 # --------------------------------------------------------------------------- #
 # Speculative decoding
 # --------------------------------------------------------------------------- #
+def first_difference(base_runs: dict, r: dict) -> list[str]:
+    """Show where the first changed answer splits off, with a little context."""
+    for x in r["runs"]:
+        b = base_runs.get((x["temperature"], x["category"], x["concurrency"])) or {}
+        for new, old in zip(x.get("texts") or [], b.get("texts") or []):
+            if new != old:
+                i = next((i for i, (p, q) in enumerate(zip(new, old)) if p != q), min(len(new), len(old)))
+                return [f"  - first split ({x['category']}, character {i}): baseline {old[max(0, i - 40):i + 40]!r}, "
+                        f"this run {new[max(0, i - 40):i + 40]!r}"]
+    return []
+
+
 def spec_tables(recs: list[dict]) -> str:
     recs = latest(recs)
     by_tag = defaultdict(dict)
@@ -340,7 +352,8 @@ def spec_tables(recs: list[dict]) -> str:
                             total += 1
                             same += a == bb
                 if total:
-                    md.append(f"- `{name}`: {same}/{total} prompts identical (first 400 chars)")
+                    md.append(f"- `{name}`: {same}/{total} prompts identical (full text)")
+                    md += first_difference(base_runs, r)
         md.append("")
     return "\n".join(md)
 

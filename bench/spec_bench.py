@@ -10,9 +10,12 @@ fresh vLLM engine and run four kinds of prompts at a few batch sizes:
   math       step-by-step arithmetic          (structured, little copying)
 
 We record output tokens/s and, from vLLM's own counters, the mean acceptance
-length (1 + accepted draft tokens per drafting step). Greedy outputs at batch
-size 1 are stored so the report can check that speculation didn't change the
-text, which it should not in theory, and sometimes does in fp16 practice.
+length (1 + accepted draft tokens per drafting step). Every combination runs
+--repeats times and the median speed is reported. Greedy outputs at batch size 1
+are stored in full, so the report can check whether speculation changed the text.
+
+n-gram and suffix decoding both guess 4 tokens per step, so they are compared like
+for like. vLLM's own default for suffix is 8: use --spec-k 8 to try that.
 
 Examples
 --------
@@ -42,6 +45,7 @@ from common import (  # noqa: E402
     emit_result,
     gpu_info,
     gpu_label,
+    median,
     now_iso,
     run_isolated,
     summarize_line,
@@ -126,9 +130,9 @@ def method_config(name: str, args) -> dict | None:
         # By default suffix decoding also drafts from the answers of *earlier requests*.
         # This benchmark repeats its prompts at every batch size, so that would let it
         # copy its own previous answers and look far better than it is. Switched off here.
-        return {"method": "suffix", "num_speculative_tokens": k or 8, "suffix_decoding_max_cached_requests": 0}
+        return {"method": "suffix", "num_speculative_tokens": k or 4, "suffix_decoding_max_cached_requests": 0}
     if name == "suffix_corpus":  # the vLLM default, useful to show how big that effect is
-        return {"method": "suffix", "num_speculative_tokens": k or 8}
+        return {"method": "suffix", "num_speculative_tokens": k or 4}
     if name == "draft":
         if not args.draft_model:
             raise SystemExit("--draft-model is required for method 'draft'")
@@ -211,15 +215,19 @@ def worker(cfg: dict) -> None:
                 for c in cfg["levels"]:
                     rounds = max(1, len(convs) // c)
                     before = _spec_counters(llm)
-                    n_out, wall, texts = 0, 0.0, []
-                    for r in range(rounds):
-                        batch = [convs[(r * c + i) % len(convs)] for i in range(c)]
-                        t = time.perf_counter()
-                        outs = chat(batch, params)
-                        wall += time.perf_counter() - t
-                        n_out += sum(len(o.outputs[0].token_ids) for o in outs)
-                        if c == 1:
-                            texts.append(outs[0].outputs[0].text[:400])
+                    n_out, wall, texts, speeds = 0, 0.0, [], []
+                    for rep in range(cfg["repeats"]):  # one repeat = all prompts of this category
+                        rep_out, rep_wall = 0, 0.0
+                        for r in range(rounds):
+                            batch = [convs[(r * c + i) % len(convs)] for i in range(c)]
+                            t = time.perf_counter()
+                            outs = chat(batch, params)
+                            rep_wall += time.perf_counter() - t
+                            rep_out += sum(len(o.outputs[0].token_ids) for o in outs)
+                            if c == 1 and rep == 0:
+                                texts.append(outs[0].outputs[0].text)
+                        speeds.append(rep_out / rep_wall)
+                        n_out, wall = n_out + rep_out, wall + rep_wall
                     d = _delta(before, _spec_counters(llm))
                     run = {
                         "temperature": temp,
@@ -227,7 +235,8 @@ def worker(cfg: dict) -> None:
                         "concurrency": c,
                         "out_tokens": n_out,
                         "wall_s": round(wall, 3),
-                        "out_tok_s": round(n_out / wall, 1),
+                        "out_tok_s": round(median(speeds), 1),
+                        "out_tok_s_range": [round(min(speeds), 1), round(max(speeds), 1)],
                         "acceptance_len": round(1 + d["accepted"] / d["drafts"], 3) if d["drafts"] else None,
                         "draft_acceptance_rate": round(d["accepted"] / d["draft_tokens"], 3)
                         if d["draft_tokens"]
@@ -268,6 +277,7 @@ def main() -> None:
     ap.add_argument("--levels", default="1,4,16", help="batch sizes to test")
     ap.add_argument("--temperatures", default="0.0", help="e.g. 0.0,0.8")
     ap.add_argument("--max-tokens", type=int, default=256)
+    ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--dtype", default="auto")
     ap.add_argument("--tp", type=int, default=1)
     ap.add_argument("--max-model-len", type=int, default=4096)
@@ -277,7 +287,7 @@ def main() -> None:
     ap.add_argument("--thinking", action="store_true", help="leave Qwen3-style thinking on")
     ap.add_argument("--tag", default="")
     ap.add_argument("--out", default="results/spec.jsonl")
-    ap.add_argument("--timeout", type=int, default=2400)
+    ap.add_argument("--timeout", type=int, default=5400, help="seconds per method")
     args = ap.parse_args()
 
     if args.worker:
@@ -299,6 +309,7 @@ def main() -> None:
             levels=[int(x) for x in _csv(args.levels)],
             temperatures=[float(x) for x in _csv(args.temperatures)],
             max_tokens=args.max_tokens,
+            repeats=args.repeats,
             dtype=args.dtype,
             tp=args.tp,
             max_model_len=args.max_model_len,
