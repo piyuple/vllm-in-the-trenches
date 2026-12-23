@@ -8,6 +8,8 @@ Sweep dimensions (every combination runs in a fresh process):
                     ("FLASH_ATTN:3" forces FlashAttention version 3, etc.)
   --dtypes          half, bfloat16, float32, auto
   --eager           false,true   (CUDA graphs + torch.compile vs plain eager)
+  --kv-cache-dtypes auto, fp8, ...
+  --block-sizes     auto, 16, 32, 128  (PagedAttention block size, in tokens)
 
 Workloads per combination:
 
@@ -125,9 +127,12 @@ def worker(cfg: dict) -> None:
             gpu_memory_utilization=cfg["gpu_mem"],
             enforce_eager=cfg["enforce_eager"],
             enable_prefix_caching=False,
+            kv_cache_dtype=cfg["kv_cache_dtype"],
             max_num_seqs=max(64, cfg["batch_n"]),
             seed=0,
         )
+        if cfg["block_size"] != "auto":
+            kwargs["block_size"] = int(cfg["block_size"])
         backend, fa_version = _parse_backend(cfg["backend"])
         if fa_version is not None:
             kwargs["attention_config"] = {"backend": backend, "flash_attn_version": fa_version}
@@ -207,6 +212,8 @@ def main() -> None:
     )
     ap.add_argument("--dtypes", "--dtype", dest="dtypes", default="auto", help="e.g. half,bfloat16,float32")
     ap.add_argument("--eager", default="false", help="comma list of true/false for enforce_eager")
+    ap.add_argument("--kv-cache-dtypes", default="auto")
+    ap.add_argument("--block-sizes", default="auto", help="PagedAttention block size(s), e.g. auto,16,32,128")
     ap.add_argument("--max-model-len", type=int, default=8192)
     ap.add_argument("--gpu-mem", type=float, default=0.85)
     ap.add_argument("--repeats", type=int, default=3)
@@ -230,15 +237,19 @@ def main() -> None:
             _csv(args.backends),
             _csv(args.dtypes),
             [x.lower() == "true" for x in _csv(args.eager)],
+            _csv(args.kv_cache_dtypes),
+            _csv(args.block_sizes),
         )
     )
     multi_dtype = len(_csv(args.dtypes)) > 1
     script = str(Path(__file__).resolve())
     log_dir = Path(args.out).parent / "logs"
-    for backend, dtype, eager in combos:
+    for backend, dtype, eager, kvd, bs in combos:
         label = backend.replace(":", "-fa")
         label += f"-{dtype}" if multi_dtype or dtype != "auto" else ""
         label += "-eager" if eager else ""
+        label += "" if kvd == "auto" else f"-kv{kvd}"
+        label += "" if bs == "auto" else f"-bs{bs}"
         cfg = dict(
             run_id=f"attn-{tag}-{label}-{int(time.time())}".replace(" ", "_"),
             label=label,
@@ -246,6 +257,8 @@ def main() -> None:
             backend=backend,
             dtype=dtype,
             enforce_eager=eager,
+            kv_cache_dtype=kvd,
+            block_size=bs,
             max_model_len=args.max_model_len,
             gpu_mem=args.gpu_mem,
             repeats=args.repeats,
