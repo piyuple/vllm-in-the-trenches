@@ -11,6 +11,7 @@ covering precision, attention backends, the KV cache and speculative decoding.
 | `bench/common.py` | Shared helpers. Not run directly | |
 | `bench/env_check.py` | Will vLLM start on this GPU, and which backends can it use? | Part 1 |
 | `bench/attn_bench.py` | dtypes × attention backends × FlashAttention versions, with a perplexity check | Parts 2 and 3 |
+| `bench/kv_bench.py` | No KV cache vs cache, static batching vs vLLM, prefix caching | Part 4 |
 | `bench/report.py` | Turns `results/*.jsonl` into tables and charts | |
 | `modal/modal_bench.py` | Runs the scripts on Modal GPUs | |
 
