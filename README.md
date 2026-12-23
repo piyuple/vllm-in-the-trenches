@@ -16,6 +16,8 @@ covering precision, attention backends, the KV cache and speculative decoding.
 | `bench/serve_bench.sh` | Latency percentiles from a real `vllm serve` | Part 7 |
 | `bench/report.py` | Turns `results/*.jsonl` into tables and charts | |
 | `modal/modal_bench.py` | Runs the scripts on Modal GPUs | |
+| `kaggle/vllm_bench_kaggle.ipynb` | Runs the scripts on Kaggle's 2× T4. Generated, don't edit | |
+| `kaggle/build_notebook.py` | Regenerates the notebook from `bench/` | |
 
 ## How it works
 
@@ -28,6 +30,22 @@ covering precision, attention backends, the KV cache and speculative decoding.
 - Every attention run also measures **perplexity on a fixed passage**, so a dtype or kernel
   that changes the model's output shows up as a number.
 - Speculative decoding uses real prompts, because random tokens can't be predicted.
+
+## Run it on Kaggle (free, 2× T4)
+
+1. Create → Import notebook → `kaggle/vllm_bench_kaggle.ipynb`.
+2. Settings → Accelerator → **GPU T4 x2**, and Settings → Internet → **On**.
+3. Run the first cells up to `env_check`. The driver must be 580 or newer.
+4. Save Version → **Save & Run All**. It keeps running with the tab closed (12-hour limit).
+5. Download `results-kaggle.zip` from the Output panel and merge it:
+
+```bash
+unzip results-kaggle.zip -d kaggle_out
+mkdir -p results
+for f in attn kv spec; do cat kaggle_out/results/$f.jsonl >> results/$f.jsonl; done
+```
+
+After changing anything in `bench/`, run `python kaggle/build_notebook.py`.
 
 ## Run it on Modal ($30 of free credit a month)
 
