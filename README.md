@@ -4,4 +4,9 @@ What does vLLM actually do differently on a free Kaggle T4, an L4, an A100 and a
 These are the benchmark scripts behind my blog post on [piyuple.dev](https://piyuple.dev),
 covering precision, attention backends, the KV cache and speculative decoding.
 
-Work in progress: the scripts land first, then the results, then the post.
+## Files
+
+| File | What it does | Post |
+|---|---|---|
+| `bench/common.py` | Shared helpers. Not run directly | |
+| `bench/env_check.py` | Will vLLM start on this GPU, and which backends can it use? | Part 1 |
