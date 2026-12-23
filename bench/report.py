@@ -11,8 +11,10 @@ Writes results/report.md and PNG charts.
 from __future__ import annotations
 
 import argparse
+import calendar
 import json
 import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -29,13 +31,23 @@ TEXT, TEXT2, SURFACE, GRID = "#0b0b0b", "#52514e", "#fcfcfb", "#e6e5e0"
 def load(path: Path) -> list[dict]:
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    recs = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    return [r for r in recs if not str(r.get("tag", "")).startswith("smoke")]  # smoke tests aren't results
+
+
+def finished_at(r: dict) -> float:
+    """Epoch seconds. Kaggle, Modal and your laptop can be in different time zones."""
+    try:
+        t = time.strptime(r["finished"], "%Y-%m-%dT%H:%M:%S%z")
+        return calendar.timegm(t) - (t.tm_gmtoff or 0)
+    except (KeyError, ValueError):
+        return 0.0
 
 
 def latest(recs: list[dict]) -> list[dict]:
-    """If you re-ran a config, keep the newest result."""
+    """If you re-ran a config, keep the newest result, whatever order the files were merged in."""
     out: dict = {}
-    for r in recs:
+    for r in sorted(recs, key=finished_at):
         out[(r.get("tag"), r.get("config", {}).get("label"))] = r
     return list(out.values())
 
@@ -139,25 +151,44 @@ def attn_tables(recs: list[dict]) -> str:
     return "\n".join(md)
 
 
+def kernel(r: dict) -> str:
+    """What really ran, e.g. 'TRITON_ATTN' or 'FLASH_ATTN (FA3)'."""
+    fa = r.get("fa_version_reported")
+    return (r.get("backend_reported") or "?") + (f" (FA{fa})" if fa and r.get("backend_reported") == "FLASH_ATTN" else "")
+
+
+def noise_rows(recs: list[dict]) -> list[str]:
+    ok = [r for r in recs if r.get("status") == "ok" and r.get("backend_reported")]
+    out = []
+    for a in ok:
+        if a["config"]["backend"] != "auto":
+            continue
+        for b in ok:
+            same = all(a["config"][k] == b["config"][k] for k in ("model", "dtype")) and a["tag"] == b["tag"]
+            if not same or b["config"]["backend"] == "auto" or kernel(a) != kernel(b):
+                continue
+            diffs = []
+            for key in ("decode_itl_ms", "batch_out_tok_s", "prefill_tok_s"):
+                x, y = a.get(key), b.get(key)
+                diffs.append(f"{abs(x - y) / x * 100:.1f}%" if x and y else "-")
+            out.append(f"| {a['tag']} | {a['config']['dtype']} | {kernel(a)} | " + " | ".join(diffs) + " |")
+    return sorted(out)
+
+
 def cross_gpu_tables(recs: list[dict]) -> str:
     """dtype × GPU and FlashAttention version × GPU, from the plain runs only."""
     recs = [r for r in latest(recs) if default_knobs(r)]
     md = ["## Across GPUs\n"]
 
-    # One cell per (tag, dtype): the fastest backend that worked. Never mix models in a row.
-    cell: dict = {}
-    for r in recs:
-        key = (r["tag"], r["config"]["model"], r["config"]["dtype"])
-        prev = cell.get(key)
-        speed = r.get("batch_out_tok_s") or 0
-        if prev is None or (r.get("status") == "ok" and (prev.get("status") != "ok" or speed > (prev.get("batch_out_tok_s") or 0))):
-            cell[key] = r
+    # Only vLLM's default backend. Picking the fastest backend per cell would compare
+    # kernels and dtypes at the same time. Never mix models in a row.
+    cell = {(r["tag"], r["config"]["model"], r["config"]["dtype"]): r for r in recs if r["config"]["backend"] == "auto"}
     order = ["half", "bfloat16", "float32", "auto"]
     dtypes = sorted({k[2] for k in cell}, key=lambda d: order.index(d) if d in order else 9)
     if cell:
-        md.append("### dtype × GPU (fastest backend per cell: batch-64 tok/s · perplexity)\n")
-        md.append("| GPU | Model | " + " | ".join(dtypes) + " |")
-        md.append("|---|---|" + "---:|" * len(dtypes))
+        md.append("### dtype × GPU (vLLM's default backend: batch-64 tok/s · perplexity)\n")
+        md.append("| GPU | Model | Backend | " + " | ".join(dtypes) + " |")
+        md.append("|---|---|---|" + "---:|" * len(dtypes))
         for tag, model in sorted({k[:2] for k in cell}):
             row = []
             for d in dtypes:
@@ -168,9 +199,16 @@ def cross_gpu_tables(recs: list[dict]) -> str:
                     row.append("✗")
                 else:
                     row.append(f"{fmt(r.get('batch_out_tok_s'), 0)} · {fmt(r.get('ppl'), 3)}")
-            any_r = next(r for k, r in cell.items() if k[:2] == (tag, model))
-            md.append(f"| {tag} · {gpu_of(any_r)} | {model.split('/')[-1]} | " + " | ".join(row) + " |")
+            mine = [r for k, r in cell.items() if k[:2] == (tag, model)]
+            used = sorted({kernel(r) for r in mine if r.get("status") == "ok"})
+            md.append(f"| {tag} · {gpu_of(mine[0])} | {model.split('/')[-1]} | {', '.join(used) or '-'} | " + " | ".join(row) + " |")
         md.append("")
+
+    noise = noise_rows(recs)
+    if noise:
+        md += ["### Noise check\n", "Two runs of the same kernel: vLLM's default, and the same backend asked for by name. "
+               "A difference between backends that is smaller than this is not a result.\n",
+               "| GPU | dtype | Kernel | ITL | Batch-64 | Prefill |", "|---|---|---|---:|---:|---:|", *noise, ""]
 
     fa = [r for r in recs if split_backend(r)[0] == "FLASH_ATTN"]
     if fa:
