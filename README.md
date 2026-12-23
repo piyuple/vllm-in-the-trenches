@@ -10,3 +10,13 @@ covering precision, attention backends, the KV cache and speculative decoding.
 |---|---|---|
 | `bench/common.py` | Shared helpers. Not run directly | |
 | `bench/env_check.py` | Will vLLM start on this GPU, and which backends can it use? | Part 1 |
+| `modal/modal_bench.py` | Runs the scripts on Modal GPUs | |
+
+## Run it on Modal ($30 of free credit a month)
+
+```bash
+pip install modal && modal setup
+
+# First: which driver, CUDA and vLLM do we get?
+modal run modal/modal_bench.py::env --gpu T4
+```
