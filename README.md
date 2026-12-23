@@ -10,7 +10,19 @@ covering precision, attention backends, the KV cache and speculative decoding.
 |---|---|---|
 | `bench/common.py` | Shared helpers. Not run directly | |
 | `bench/env_check.py` | Will vLLM start on this GPU, and which backends can it use? | Part 1 |
+| `bench/attn_bench.py` | dtypes × attention backends, with a perplexity check | Part 2 |
 | `modal/modal_bench.py` | Runs the scripts on Modal GPUs | |
+
+## How it works
+
+- Every config runs in a **fresh process**. vLLM doesn't reliably free GPU memory, and one
+  crash shouldn't end the sweep.
+- **Failures are results.** A backend that refuses to start is recorded with vLLM's reason.
+- Every run stores the backend vLLM **actually used**, read from its log.
+- Speed tests use random tokens, `ignore_eos`, a warm-up and no prefix caching, so every
+  config does the same work.
+- Every attention run also measures **perplexity on a fixed passage**, so a dtype or kernel
+  that changes the model's output shows up as a number.
 
 ## Run it on Modal ($30 of free credit a month)
 
