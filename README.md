@@ -32,7 +32,14 @@ pip install modal && modal setup
 
 # First: which driver, CUDA and vLLM do we get?
 modal run modal/modal_bench.py::env --gpu T4
+
+# dtype × backend × FlashAttention version, one container per GPU
+modal run modal/modal_bench.py::matrix --gpus T4,L4,A100-40GB,H100
+modal run modal/modal_bench.py::matrix --gpus B200    # optional and pricey
 ```
+
+Results are appended to `results/` on your machine. Full logs stay in the Modal Volume
+`vllm-trenches-results`.
 
 ## Make the tables and charts
 
