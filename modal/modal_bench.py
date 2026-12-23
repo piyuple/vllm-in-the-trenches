@@ -8,11 +8,18 @@ Run everything from the repo root:
     # What driver / CUDA / vLLM do we get? Run this first, it costs a few cents.
     modal run modal/modal_bench.py::env --gpu T4
 
-    # The cross-GPU matrix: dtype x backend x FlashAttention version, one container per GPU
-    modal run modal/modal_bench.py::matrix --gpus T4,L4,A100-40GB,H100
+    # Smoke test: one config, so a broken setup costs cents. Reports ignore the "smoke" tag.
+    modal run modal/modal_bench.py::main --gpu T4 --suite attn --tag smoke \
+        --extra "--dtypes half --backends auto --repeats 1"
 
-    # The same sweep on a single GPU
-    modal run modal/modal_bench.py::main --gpu L4 --suite attn
+    # Attention sweep on one GPU: dtype x backend x FlashAttention version.
+    # --detach keeps it running if your laptop sleeps or loses the network.
+    modal run --detach modal/modal_bench.py::main --gpu L4 --suite attn
+
+    # The same sweep on several GPUs in parallel. Only if your laptop stays awake and
+    # online: when it disconnects Modal stops the app, and --detach would keep only
+    # the last GPU's run alive.
+    modal run modal/modal_bench.py::matrix --gpus T4,L4,A100-40GB,H100
 
     # KV cache experiments (no cache vs cache, HF static vs vLLM paged, prefix caching)
     modal run modal/modal_bench.py::main --gpu L4 --suite kv --extra "--dtype bfloat16"
@@ -22,10 +29,14 @@ Run everything from the repo root:
         --extra "--methods baseline,ngram,eagle3 --eagle3-model RedHatAI/Qwen3-8B-speculator.eagle3"
 
 Results are appended to ./results/<suite>.jsonl on your machine, next to the Kaggle
-results, so bench/report.py sees everything. A copy (plus full logs) stays in the
-Modal Volume "vllm-trenches-results", so a dropped connection doesn't lose a paid run:
+results, so bench/report.py sees everything. A copy (plus full logs) is saved to the
+Modal Volume "vllm-trenches-results" while the run is going. If you lost the connection
+during a detached run, wait until the app has stopped, then fetch the results yourself:
 
     modal volume get vllm-trenches-results / modal_out
+    cat modal_out/*/attn.jsonl >> results/attn.jsonl    # same for kv and spec
+
+Merging a run twice is harmless: the report keeps one result per config, the newest.
 
 Prices (modal.com/pricing, Dec 2026, billed per second, $30/month of credit on Starter):
     T4 $0.54/h, L4 $0.74/h, A10 $0.99/h, A100-40GB $2.19/h, H100 $4.29/h, B200 $7.49/h

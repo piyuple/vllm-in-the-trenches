@@ -6,14 +6,14 @@ covering precision, attention backends, the KV cache and speculative decoding.
 
 ## Files
 
-| File | What it does | Post |
+| File | What it does | Post in the series |
 |---|---|---|
 | `bench/common.py` | Shared helpers. Not run directly | |
-| `bench/env_check.py` | Will vLLM start on this GPU, and which backends can it use? | Part 1 |
-| `bench/attn_bench.py` | dtypes × attention backends × FlashAttention versions, with a perplexity check | Parts 2 and 3 |
-| `bench/kv_bench.py` | No KV cache vs cache, static batching vs vLLM, prefix caching | Part 4 |
-| `bench/spec_bench.py` | Speculative decoding methods × prompt type × batch size | Part 5 |
-| `bench/serve_bench.sh` | Latency percentiles from a real `vllm serve` | Part 7 |
+| `bench/env_check.py` | Will vLLM start on this GPU, and which backends can it use? | 1 |
+| `bench/attn_bench.py` | dtypes × attention backends × FlashAttention versions, with a perplexity check | 1 (and 3, for two T4s) |
+| `bench/kv_bench.py` | No KV cache vs cache, static batching vs vLLM, prefix caching | 2 |
+| `bench/spec_bench.py` | Speculative decoding methods × prompt type × batch size | 3 |
+| `bench/serve_bench.sh` | Latency percentiles from a real `vllm serve` | not used, optional |
 | `bench/report.py` | Turns `results/*.jsonl` into tables and charts | |
 | `modal/modal_bench.py` | Runs the scripts on Modal GPUs | |
 | `kaggle/vllm_bench_kaggle.ipynb` | Runs the scripts on Kaggle's 2× T4. Generated, don't edit | |
@@ -27,6 +27,8 @@ covering precision, attention backends, the KV cache and speculative decoding.
 - Every run stores the backend vLLM **actually used**, read from its log.
 - Speed tests use random tokens, `ignore_eos`, a warm-up and no prefix caching, so every
   config does the same work.
+- Speed is the **median of at least 3 samples**, with the lowest and highest next to it. The
+  report also compares two runs of the same kernel, to show how big the noise is.
 - Every attention run also measures **perplexity on a fixed passage**, so a dtype or kernel
   that changes the model's output shows up as a number.
 - Speculative decoding uses real prompts, because random tokens can't be predicted.
@@ -35,7 +37,7 @@ covering precision, attention backends, the KV cache and speculative decoding.
 
 1. Create → Import notebook → `kaggle/vllm_bench_kaggle.ipynb`.
 2. Settings → Accelerator → **GPU T4 x2**, and Settings → Internet → **On**.
-3. Run the first cells up to `env_check`. The driver must be 580 or newer.
+3. Run the first cells up to `env_check` and the smoke test. The driver must be 580 or newer.
 4. Save Version → **Save & Run All**. It keeps running with the tab closed (12-hour limit).
 5. Download `results-kaggle.zip` from the Output panel and merge it:
 
@@ -55,41 +57,59 @@ pip install modal && modal setup
 # First: which driver, CUDA and vLLM do we get?
 modal run modal/modal_bench.py::env --gpu T4
 
-# dtype × backend × FlashAttention version, one container per GPU
-modal run modal/modal_bench.py::matrix --gpus T4,L4,A100-40GB,H100
-modal run modal/modal_bench.py::matrix --gpus B200    # optional and pricey
+# Smoke test: one config, so a broken setup costs cents
+modal run modal/modal_bench.py::main --gpu T4 --suite attn --tag smoke \
+    --extra "--dtypes half --backends auto --repeats 1"
+
+# dtype × backend × FlashAttention version, one GPU at a time
+modal run --detach modal/modal_bench.py::main --gpu T4 --suite attn
+modal run --detach modal/modal_bench.py::main --gpu L4 --suite attn
+modal run --detach modal/modal_bench.py::main --gpu A100-40GB --suite attn
+modal run --detach modal/modal_bench.py::main --gpu H100 --suite attn
+modal run --detach modal/modal_bench.py::main --gpu B200 --suite attn    # optional and pricey
 
 # KV cache
-modal run modal/modal_bench.py::main --gpu L4 --suite kv --extra "--dtype bfloat16"
+modal run --detach modal/modal_bench.py::main --gpu L4 --suite kv --extra "--dtype bfloat16"
 
 # Speculative decoding
-modal run modal/modal_bench.py::main --gpu A100-40GB --suite spec --model Qwen/Qwen3-8B \
+modal run --detach modal/modal_bench.py::main --gpu A100-40GB --suite spec --model Qwen/Qwen3-8B \
     --extra "--methods baseline,ngram,eagle3 --eagle3-model RedHatAI/Qwen3-8B-speculator.eagle3"
 
 # Qwen3-8B on one GPU, to compare with two T4s
-modal run modal/modal_bench.py::main --gpu L4 --suite attn --model Qwen/Qwen3-8B --tag modal-l4-8b \
+modal run --detach modal/modal_bench.py::main --gpu L4 --suite attn --model Qwen/Qwen3-8B --tag modal-l4-8b \
     --extra "--dtypes bfloat16 --backends auto --max-model-len 4096 --prefill-in 3500"
-modal run modal/modal_bench.py::main --gpu A100-40GB --suite attn --model Qwen/Qwen3-8B --tag modal-a100-8b \
+modal run --detach modal/modal_bench.py::main --gpu A100-40GB --suite attn --model Qwen/Qwen3-8B --tag modal-a100-8b \
     --extra "--dtypes bfloat16 --backends auto --max-model-len 4096 --prefill-in 3500"
 ```
 
-Results are appended to `results/` on your machine. Full logs stay in the Modal Volume
-`vllm-trenches-results`.
+`--detach` keeps a run going if your laptop sleeps or drops off the network. There is also
+`matrix`, which sweeps several GPUs in parallel, but use it only with a laptop that stays
+online: Modal stops the app when it disconnects, and in detached mode only the last GPU's
+run would survive.
 
-Rough budget. The prices are Modal's (December 2026); **the run times are my guesses** until
-the runs are done:
+Results are appended to `results/` on your machine when a run ends. If the connection was
+lost, wait for the app to stop and fetch them from the Volume, which also has the full logs:
+
+```bash
+modal volume get vllm-trenches-results / modal_out
+mkdir -p results
+for f in attn kv spec; do cat modal_out/*/$f.jsonl >> results/$f.jsonl 2>/dev/null; done
+```
+
+Rough budget. The prices are Modal's (December 2026) for the GPU alone, CPU and memory come
+on top. **The run times are guesses** until the runs are done:
 
 | Run | GPU | Price | Time (guess) | Cost |
 |---|---|---:|---:|---:|
-| matrix | T4 | $0.54/h | 45 min | $0.41 |
-| matrix | L4 | $0.74/h | 50 min | $0.62 |
-| matrix | A100-40GB | $2.19/h | 40 min | $1.46 |
-| matrix | H100 | $4.29/h | 45 min | $3.22 |
-| kv | L4 | $0.74/h | 30 min | $0.37 |
-| spec, 8B | A100-40GB | $2.19/h | 30 min | $1.10 |
-| 8B on one GPU | L4 and A100-40GB | | 10 min each | $0.49 |
-| **Total** | | | | **about $8** |
-| optional matrix | B200 | $7.49/h | 25 min | $3.12 |
+| attn | T4 | $0.54/h | 70 min | $0.63 |
+| attn | L4 | $0.74/h | 75 min | $0.93 |
+| attn | A100-40GB | $2.19/h | 60 min | $2.19 |
+| attn | H100 | $4.29/h | 65 min | $4.65 |
+| kv | L4 | $0.74/h | 45 min | $0.56 |
+| spec, 8B | A100-40GB | $2.19/h | 60 min | $2.19 |
+| 8B on one GPU | L4 and A100-40GB | | 15 min each | $0.73 |
+| **Total** | | | | **about $12** |
+| optional attn | B200 | $7.49/h | 40 min | $4.99 |
 
 ## Run it on your own NVIDIA GPU
 
@@ -124,3 +144,7 @@ On 0.32.0 the `suffix` methods also need `uv pip install arctic-inference`.
 pip install matplotlib
 python bench/report.py    # writes results/report.md and results/charts/
 ```
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).

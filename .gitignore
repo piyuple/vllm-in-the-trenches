@@ -5,6 +5,7 @@ results/serve/*.log
 kaggle_out/
 modal_out/
 *.zip
+notes.md
 
 __pycache__/
 .venv/
