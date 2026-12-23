@@ -13,6 +13,7 @@ covering precision, attention backends, the KV cache and speculative decoding.
 | `bench/attn_bench.py` | dtypes × attention backends × FlashAttention versions, with a perplexity check | Parts 2 and 3 |
 | `bench/kv_bench.py` | No KV cache vs cache, static batching vs vLLM, prefix caching | Part 4 |
 | `bench/spec_bench.py` | Speculative decoding methods × prompt type × batch size | Part 5 |
+| `bench/serve_bench.sh` | Latency percentiles from a real `vllm serve` | Part 7 |
 | `bench/report.py` | Turns `results/*.jsonl` into tables and charts | |
 | `modal/modal_bench.py` | Runs the scripts on Modal GPUs | |
 
