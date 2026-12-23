@@ -94,6 +94,9 @@ for name in FILES:
 
 cells += [
     code("!python bench/env_check.py"),
+    md("### Smoke test\n\nOne config, one sample. If this fails, stop and fix it before spending quota on the rest. "
+       "The report ignores the `smoke` tag."),
+    code("!CUDA_VISIBLE_DEVICES=0 python bench/attn_bench.py --dtypes half --backends auto --repeats 1 --tag smoke"),
     md(
         """
 ## Parts 2 and 3: precision and attention backends on one T4
