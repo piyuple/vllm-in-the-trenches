@@ -15,10 +15,13 @@ Workloads per combination:
 
   decode   1 request, 512 in / 256 out   -> TTFT and inter-token latency (ITL)
   batch    64 requests, 512 in / 256 out -> output tokens per second
-  prefill  4 requests, long prompt, 1 out -> prefill tokens per second
+  prefill  8 requests, long prompt, 1 out -> prefill tokens per second
   quality  perplexity of a fixed English+code passage (prompt logprobs)
            -> catches fp16 overflow and numerically sloppy kernels
   sanity   one short greedy answer, stored verbatim
+
+Every speed workload runs at least --repeats times, and longer if it is over quickly.
+The median is reported, with the lowest and highest sample stored next to it.
 
 Random token ids + ignore_eos=True for the speed workloads, prefix caching OFF.
 Configs that refuse to start are recorded with vLLM's reason.
@@ -51,7 +54,10 @@ from common import (  # noqa: E402
     emit_result,
     gpu_info,
     gpu_label,
+    median,
     now_iso,
+    rate_stats,
+    repeat_timed,
     run_isolated,
     summarize_line,
 )
@@ -156,25 +162,27 @@ def worker(cfg: dict) -> None:
             ttfts.append(t)
             t, _ = _timed_generate(llm, p, SamplingParams(max_tokens=cfg["decode_out"], **greedy))
             fulls.append(t)
-        ttft = sorted(ttfts)[len(ttfts) // 2]
-        full = sorted(fulls)[len(fulls) // 2]
-        rec["decode_ttft_ms"] = round(ttft * 1000, 1)
-        rec["decode_itl_ms"] = round((full - ttft) / (cfg["decode_out"] - 1) * 1000, 2)
-        rec["decode_tok_s"] = round(cfg["decode_out"] / full, 1)
+        itls = [(f - t) / (cfg["decode_out"] - 1) * 1000 for t, f in zip(ttfts, fulls)]
+        rec["decode_ttft_ms"] = round(median(ttfts) * 1000, 1)
+        rec["decode_itl_ms"] = round(median(itls), 2)
+        rec["decode_itl_ms_range"] = [round(min(itls), 2), round(max(itls), 2)]
+        rec["decode_tok_s"] = round(cfg["decode_out"] / median(fulls), 1)
 
         # 2) batched throughput
         p = _random_prompts(cfg["batch_n"], cfg["batch_in"], vocab, 2)
-        t, outs = _timed_generate(llm, p, SamplingParams(max_tokens=cfg["batch_out"], **greedy))
-        n_out = sum(len(o.outputs[0].token_ids) for o in outs)
-        rec["batch_wall_s"] = round(t, 2)
-        rec["batch_out_tok_s"] = round(n_out / t, 1)
+        sp = SamplingParams(max_tokens=cfg["batch_out"], **greedy)
+        walls = repeat_timed(lambda: _timed_generate(llm, p, sp)[0], cfg["repeats"])
+        rec["batch_wall_s"] = round(median(walls), 2)
+        # ignore_eos: every request produces exactly batch_out tokens
+        rec.update(rate_stats("batch_out_tok_s", cfg["batch_n"] * cfg["batch_out"], walls))
 
         # 3) long-prompt prefill
         prefill_len = min(cfg["prefill_in"], cfg["max_model_len"] - 8)
-        p = _random_prompts(cfg["prefill_n"], prefill_len, vocab, 3)
-        t, _ = _timed_generate(llm, p, SamplingParams(max_tokens=1, **greedy))
+        p_long = _random_prompts(cfg["prefill_n"], prefill_len, vocab, 3)
+        sp1 = SamplingParams(max_tokens=1, **greedy)
+        walls = repeat_timed(lambda: _timed_generate(llm, p_long, sp1)[0], cfg["repeats"])
         rec["prefill_len"] = prefill_len
-        rec["prefill_tok_s"] = round(cfg["prefill_n"] * prefill_len / t, 1)
+        rec.update(rate_stats("prefill_tok_s", cfg["prefill_n"] * prefill_len, walls))
 
         # 4) numerical quality: perplexity of a fixed passage
         try:
@@ -218,9 +226,10 @@ def main() -> None:
     ap.add_argument("--tp", type=int, default=1, help="tensor parallel size (number of GPUs)")
     ap.add_argument("--max-model-len", type=int, default=8192)
     ap.add_argument("--gpu-mem", type=float, default=0.85)
-    ap.add_argument("--repeats", type=int, default=3)
+    ap.add_argument("--repeats", type=int, default=3, help="minimum samples per speed workload")
     ap.add_argument("--batch-n", type=int, default=64)
     ap.add_argument("--prefill-in", type=int, default=8000)
+    ap.add_argument("--prefill-n", type=int, default=8)
     ap.add_argument("--tag", default="", help="free-form label, e.g. kaggle-t4, modal-l4, local-3090")
     ap.add_argument("--out", default="results/attn.jsonl")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds per config")
@@ -270,7 +279,7 @@ def main() -> None:
             batch_n=args.batch_n,
             batch_in=512,
             batch_out=256,
-            prefill_n=4,
+            prefill_n=args.prefill_n,
             prefill_in=args.prefill_in,
         )
         print(f"\n=== {label} ===", flush=True)

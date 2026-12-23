@@ -48,6 +48,13 @@ def fmt(x, nd=1):
     return f"{x:,}" if isinstance(x, int) else str(x)
 
 
+def fmt_range(r: dict, key: str, nd: int = 1) -> str:
+    """Median, then the lowest and highest sample: '1,234.0 (1,220.1–1,241.7)'."""
+    span = r.get(f"{key}_range")
+    text = fmt(r.get(key), nd)
+    return f"{text} ({fmt(span[0], nd)}–{fmt(span[1], nd)})" if span else text
+
+
 def gpu_of(r: dict) -> str:
     g = (r.get("env") or {}).get("gpus") or [{}]
     return f"{g[0].get('name', '?').replace('NVIDIA ', '')} (sm{str(g[0].get('compute_cap', '?')).replace('.', '')})"
@@ -93,8 +100,8 @@ def attn_row(r: dict) -> str:
         return f"| {lab} | ✗ {r.get('status')} | | | | | | | | | |"
     return (
         f"| {lab} | `{r.get('backend_reported') or '?'}` | {r.get('fa_version_reported') or '-'} | "
-        f"{fmt(r.get('init_s'))} | {fmt(r.get('compile_s'))} | {fmt(r.get('decode_ttft_ms'))} | {fmt(r.get('decode_itl_ms'), 2)} | "
-        f"{fmt(r.get('batch_out_tok_s'))} | {fmt(r.get('prefill_tok_s'), 0)} | {fmt(r.get('kv_cache_tokens'))} | "
+        f"{fmt(r.get('init_s'))} | {fmt(r.get('compile_s'))} | {fmt(r.get('decode_ttft_ms'))} | {fmt_range(r, 'decode_itl_ms', 2)} | "
+        f"{fmt_range(r, 'batch_out_tok_s', 0)} | {fmt_range(r, 'prefill_tok_s', 0)} | {fmt(r.get('kv_cache_tokens'))} | "
         f"{fmt(r.get('ppl'), 3)} |"
     )
 
@@ -103,7 +110,7 @@ def attn_tables(recs: list[dict]) -> str:
     by_tag = defaultdict(list)
     for r in latest(recs):
         by_tag[r["tag"]].append(r)
-    md = ["## Attention backends (per GPU)\n"]
+    md = ["## Attention backends (per GPU)\n", "Speeds are medians, with the lowest and highest sample in brackets.\n"]
     for tag, rows in by_tag.items():
         env = rows[0].get("env", {})
         rows.sort(key=lambda r: r["config"]["label"])
@@ -177,8 +184,8 @@ def cross_gpu_tables(recs: list[dict]) -> str:
             if r.get("status") != "ok":
                 md.append(f"{start} | ✗ | | | | `{fail_reason(r)[:160]}` |")
                 continue
-            md.append(f"{start} | FA{r.get('fa_version_reported') or '?'} | {fmt(r.get('decode_itl_ms'), 2)} | "
-                      f"{fmt(r.get('batch_out_tok_s'))} | {fmt(r.get('prefill_tok_s'), 0)} | "
+            md.append(f"{start} | FA{r.get('fa_version_reported') or '?'} | {fmt_range(r, 'decode_itl_ms', 2)} | "
+                      f"{fmt_range(r, 'batch_out_tok_s', 0)} | {fmt_range(r, 'prefill_tok_s', 0)} | "
                       f"{'silent fallback' if silent_fallback(r) else ''} |")
         md.append("")
     return "\n".join(md)

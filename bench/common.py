@@ -16,6 +16,7 @@ import platform
 import re
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import time
@@ -132,6 +133,32 @@ def append_jsonl(path: str | Path, record: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as f:
         f.write(json.dumps(record, default=str) + "\n")
+
+
+def median(xs: list[float]) -> float:
+    return statistics.median(xs)
+
+
+def repeat_timed(fn, repeats: int, min_total_s: float = 5.0, max_n: int = 20) -> list[float]:
+    """Time fn() at least `repeats` times, and keep going until min_total_s has passed.
+
+    A fast GPU finishes some workloads in a fraction of a second, where one sample
+    is mostly noise. fn must return its own wall time in seconds.
+    """
+    samples: list[float] = []
+    while len(samples) < repeats or (sum(samples) < min_total_s and len(samples) < max_n):
+        samples.append(fn())
+    return samples
+
+
+def rate_stats(name: str, tokens: float, walls: list[float], nd: int = 1) -> dict:
+    """Tokens per second as median, [min, max] and sample count, e.g. batch_out_tok_s*."""
+    rates = [tokens / w for w in walls]
+    return {
+        name: round(median(rates), nd),
+        f"{name}_range": [round(min(rates), nd), round(max(rates), nd)],
+        f"{name}_n": len(rates),
+    }
 
 
 def emit_result(record: dict) -> None:
