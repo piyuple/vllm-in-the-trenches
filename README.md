@@ -10,6 +10,7 @@ covering precision, attention backends, the KV cache and speculative decoding.
 |---|---|---|
 | `bench/common.py` | Shared helpers. Not run directly | |
 | `bench/env_check.py` | Will vLLM start on this GPU, and which backends can it use? | 1 |
+| `bench/tensor_cores.py` | Do fp16 matrix multiplies use the tensor cores? The Triton half needs no GPU | 1 |
 | `bench/attn_bench.py` | dtypes × attention backends × FlashAttention versions, with a perplexity check | 1 (and 3, for two T4s) |
 | `bench/kv_bench.py` | No KV cache vs cache, static batching vs vLLM, prefix caching | 2 |
 | `bench/spec_bench.py` | Speculative decoding methods × prompt type × batch size | 3 |
