@@ -19,7 +19,8 @@ def series(recs: list[dict], tag: str, label: str) -> tuple[list[int], list[floa
     return [x["tokens"] for x in rec["lengths"]], [x["seconds"] for x in rec["lengths"]]
 
 
-def draw(path: Path, title: str, unit: str, lines: list[tuple], ends: list[tuple], xmax: int, ticks: list[int]) -> None:
+def draw(path: Path, title: str, unit: str, lines: list[tuple], ends: list[tuple], xmax: int, ticks: list[int],
+         ymax: float | None = None) -> None:
     import matplotlib  # noqa: PLC0415
 
     matplotlib.use("Agg")
@@ -37,7 +38,7 @@ def draw(path: Path, title: str, unit: str, lines: list[tuple], ends: list[tuple
     ax.set_ylabel(unit, color=TEXT2)
     ax.set_xlabel("prompt length in tokens", color=TEXT2)
     ax.set_xlim(0, xmax)
-    ax.set_ylim(bottom=0)
+    ax.set_ylim(0, ymax)
     ax.set_xticks(ticks, [f"{t:,}" for t in ticks])
     ax.tick_params(colors=TEXT2, length=0)
     for side in ("top", "right", "left"):
@@ -75,7 +76,15 @@ def main() -> None:
     draw(out / "flashattention-h100.png", "Time to read one prompt on an H100, Qwen3-1.7B", "milliseconds",
          [(f"FlashAttention {v}", fa[v][0], ms[v], SERIES[i]) for i, v in enumerate((2, 3, 4))],
          [(f"FA2: {ms[2][-1]:.0f} ms", 32000, ms[2][-1]), (f"FA3, FA4:\n{ms[3][-1]:.0f}, {ms[4][-1]:.0f} ms", 32000, ms[3][-1])],
-         37500, [0, 8000, 16000, 24000, 32000])
+         37500, [0, 8000, 16000, 24000, 32000], ymax=600)
+
+    # Same scale and colours as the H100 chart, so the two can be compared.
+    fb = {v: series(recs, "modal-b200", f"FLASH_ATTN-fa{v}") for v in (2, 4)}
+    msb = {v: [y * 1000 for y in ys] for v, (_, ys) in fb.items()}
+    draw(out / "flashattention-b200.png", "Time to read one prompt on a B200, Qwen3-1.7B", "milliseconds",
+         [("FlashAttention 2", fb[2][0], msb[2], SERIES[0]), ("FlashAttention 4", fb[4][0], msb[4], SERIES[2])],
+         [(f"FA2: {msb[2][-1]:.0f} ms", 32000, msb[2][-1]), (f"FA4: {msb[4][-1]:.0f} ms", 32000, msb[4][-1])],
+         37500, [0, 8000, 16000, 24000, 32000], ymax=600)
 
 
 if __name__ == "__main__":
