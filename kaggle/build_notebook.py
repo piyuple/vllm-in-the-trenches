@@ -2,7 +2,7 @@
 """Build the Kaggle notebooks from the scripts in bench/:
 
   vllm_bench_kaggle.ipynb      the full run, about 3.5 hours
-  vllm_followup_kaggle.ipynb   checks that came up afterwards, about 15 minutes
+  vllm_followup_kaggle.ipynb   checks that came up afterwards, about 25 minutes
 
 The bench scripts are embedded with %%writefile so the notebook is
 self-contained: upload it to Kaggle, set Accelerator = "GPU T4 x2",
@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "bench"
-FILES = ["common.py", "env_check.py", "_triton_kernel.py", "tensor_cores.py", "attn_bench.py", "kv_bench.py", "spec_bench.py", "single_stream.py", "report.py"]
+FILES = ["common.py", "env_check.py", "_triton_kernel.py", "tensor_cores.py", "attn_bench.py", "kv_bench.py", "spec_bench.py", "single_stream.py", "length_bench.py", "report.py"]
 
 # One place for the version: read it from the Modal app.
 VLLM_VERSION = re.search(r'"VLLM_VERSION", "([\d.]+)"', (ROOT / "modal" / "modal_bench.py").read_text()).group(1)
@@ -102,6 +102,8 @@ for name in FILES:
 
 setup = list(cells)
 followup = setup + [
+    md("## Does the prompt length explain why the T4 feels slow?"),
+    code("!CUDA_VISIBLE_DEVICES=0 python bench/length_bench.py --dtype half --tag kaggle-t4"),
     md("## Why is one request alone slower per step than four?"),
     code("!CUDA_VISIBLE_DEVICES=0 python bench/single_stream.py --dtype half --tag kaggle-t4"),
     md("## The fp8 KV cache refusal, this time with vLLM's real reason"),
