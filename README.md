@@ -17,6 +17,7 @@ covering precision, attention backends, the KV cache and speculative decoding.
 | `bench/spec_bench.py` | Speculative decoding methods × prompt type × batch size | 3 |
 | `bench/single_stream.py` | Why one request alone was slower per step than four together | 3 |
 | `bench/serve_bench.sh` | Latency percentiles from a real `vllm serve` | not used, optional |
+| `bench/post_charts.py` | Draws the charts used in the posts | |
 | `bench/report.py` | Turns `results/*.jsonl` into tables and charts | |
 | `modal/modal_bench.py` | Runs the scripts on Modal GPUs | |
 | `kaggle/vllm_bench_kaggle.ipynb` | Runs the scripts on Kaggle's 2× T4. Generated, don't edit | |
