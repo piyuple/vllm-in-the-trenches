@@ -11,6 +11,10 @@ even though a T4 has tensor cores. Two checks:
            and fp32. That is what the linear layers use. Needs a GPU.
 
     python bench/tensor_cores.py
+
+To see that an older Triton did use the T4's tensor cores (no GPU needed):
+
+    uv run --no-project --python 3.13 --with triton==3.2.0 --with numpy --with setuptools python bench/tensor_cores.py --out /tmp/old-triton.jsonl
 """
 
 from __future__ import annotations
@@ -36,15 +40,21 @@ def triton_check() -> dict:
 
     out: dict = {"triton": triton.__version__}
     for arch in (75, 80):
-        src = ASTSource(fn=matmul_tile, signature={"A": "*fp16", "B": "*fp16", "C": "*fp16"}, constexprs={"M": 64})
+        signature = {"A": "*fp16", "B": "*fp16", "C": "*fp16"}
+        try:
+            src = ASTSource(fn=matmul_tile, signature=signature, constexprs={"M": 64})
+        except TypeError:  # Triton before 3.3 called it constants
+            src = ASTSource(fn=matmul_tile, signature=signature, constants={"M": 64})
         ptx = triton.compile(src, target=GPUTarget("cuda", arch, 32), options={"num_warps": 4}).asm["ptx"]
         out[f"sm{arch}"] = {"mma": len(re.findall(r"\bmma", ptx)), "fma": len(re.findall(r"\bfma", ptx))}
     return out
 
 
 def cublas_check(rows: int = 8192, inner: int = 2048, cols: int = 6144) -> dict:
-    import torch  # noqa: PLC0415
-
+    try:
+        import torch  # noqa: PLC0415
+    except ImportError:
+        return {}
     if not torch.cuda.is_available():
         return {}
     out = {}
