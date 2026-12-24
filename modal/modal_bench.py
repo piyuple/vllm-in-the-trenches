@@ -64,9 +64,9 @@ image = (
     modal.Image.from_registry("nvidia/cuda:12.9.0-devel-ubuntu22.04", add_python="3.12")
     .entrypoint([])
     .uv_pip_install(f"vllm=={VLLM_VERSION}")
-    # FlashInfer's precompiled kernels. Without them Hopper and Blackwell spend minutes
-    # compiling at startup, on the GPU's clock. Not fatal if the download fails.
-    .run_commands("vllm download-kernels || true")
+    # FlashInfer's precompiled kernels, so they aren't compiled at startup on the GPU's clock.
+    # The vllm command refuses to run without a GPU, so this one build step gets a cheap one.
+    .run_commands("vllm download-kernels", gpu="L4")
     .env({"HF_XET_HIGH_PERFORMANCE": "1", "TOKENIZERS_PARALLELISM": "false"})
     .add_local_dir(BENCH_DIR, "/root/bench")
 )
@@ -94,7 +94,7 @@ def env(gpu: str = "T4"):
     print(env_check.with_options(gpu=GPU_REQUEST.get(gpu, gpu)).remote())
 
 
-@app.function(gpu="L4", volumes=VOLUMES, timeout=120 * 60)
+@app.function(gpu="L4", volumes=VOLUMES, timeout=180 * 60)
 def run_bench(script: str, args: list[str], run_name: str) -> dict:
     """Run one benchmark script; return the JSONL lines it produced plus a log tail."""
     out_file = Path("/results") / run_name / script.replace("_bench.py", ".jsonl")
@@ -119,7 +119,8 @@ SCRIPTS = {"attn": "attn_bench.py", "kv": "kv_bench.py", "spec": "spec_bench.py"
 FA_ALL = "FLASH_ATTN:2,FLASH_ATTN:3,FLASH_ATTN:4"
 FULL = f"--dtypes half,bfloat16 --backends auto,{FA_ALL},FLASHINFER,TRITON_ATTN,FLEX_ATTENTION"
 GPU_PLANS = {
-    "T4": "--dtypes half,bfloat16,float32 --backends auto,FLASH_ATTN,FLASHINFER,TRITON_ATTN,FLEX_ATTENTION",
+    # Only a cross-check of Kaggle's T4: fp32 and the bf16 refusal are measured there for free.
+    "T4": "--dtypes half --backends auto,TRITON_ATTN,FLEX_ATTENTION",
     "B200": f"--dtypes bfloat16 --backends auto,{FA_ALL},FLASHINFER,TRITON_ATTN",
 }
 
