@@ -106,18 +106,20 @@ for f in attn length kv spec; do cat modal_out/*/$f.jsonl >> results/$f.jsonl 2>
 ```
 
 Rough budget. The prices are Modal's (December 2026) for the GPU alone, CPU and memory come
-on top. **The run times are guesses** until the runs are done:
+on top. Times without "measured" are estimates based on the L4 run:
 
-| Run | GPU | Price | Time (guess) | Cost |
+| Run | GPU | Price | Time | Cost |
 |---|---|---:|---:|---:|
-| attn | L4 | $0.74/h | 75 min | $0.93 |
-| attn | A100-40GB | $2.19/h | 60 min | $2.19 |
-| attn | H100 | $4.29/h | 65 min | $4.65 |
-| kv | L4 | $0.74/h | 45 min | $0.56 |
-| spec, 8B | A100-40GB | $2.19/h | 60 min | $2.19 |
-| 8B on one GPU | L4 and A100-40GB | | 15 min each | $0.73 |
-| **Total** | | | | **about $11** |
-| optional attn | B200 | $7.49/h | 40 min | $4.99 |
+| attn | L4 | $0.74/h | 33 min (measured) | $0.47 (measured) |
+| attn | H100 | $4.29/h | 30 min | $2.15 |
+| attn | A100-40GB | $2.19/h | 30 min | $1.10 |
+| length | L4 | $0.74/h | 8 min | $0.10 |
+| length | H100 | $4.29/h | 10 min | $0.72 |
+| kv | L4 | $0.74/h | 30 min | $0.37 |
+| spec, 8B | A100-40GB | $2.19/h | 40 min | $1.46 |
+| 8B on one GPU | L4 and A100-40GB | | 10 min each | $0.49 |
+| **Total** | | | | **about $7** |
+| optional attn | B200 | $7.49/h | 25 min | $3.12 |
 | optional attn | T4 | $0.54/h | 30 min | $0.27 |
 
 ## Run it on your own NVIDIA GPU
