@@ -16,6 +16,9 @@ Run everything from the repo root:
     # --detach keeps it running if your laptop sleeps or loses the network.
     uv run modal run --detach modal/modal_bench.py::main --gpu L4 --suite attn
 
+    # Prompt speed by prompt length, for two or more kernels
+    uv run modal run --detach modal/modal_bench.py::main --gpu L4 --suite length --extra "--backends auto,TRITON_ATTN"
+
     # The same sweep on several GPUs in parallel. Only if your laptop stays awake and
     # online: when it disconnects Modal stops the app, and --detach would keep only
     # the last GPU's run alive.
@@ -112,7 +115,7 @@ def run_bench(script: str, args: list[str], run_name: str) -> dict:
     return {"lines": lines, "tail": "".join(tail), "returncode": returncode}
 
 
-SCRIPTS = {"attn": "attn_bench.py", "kv": "kv_bench.py", "spec": "spec_bench.py"}
+SCRIPTS = {"attn": "attn_bench.py", "kv": "kv_bench.py", "spec": "spec_bench.py", "length": "length_bench.py"}
 
 # What to sweep on each GPU. Forced FlashAttention versions a GPU can't run are kept on
 # purpose: the refusal (or silent fallback) is a result, and it fails fast.

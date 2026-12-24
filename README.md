@@ -12,6 +12,7 @@ covering precision, attention backends, the KV cache and speculative decoding.
 | `bench/env_check.py` | Will vLLM start on this GPU, and which backends can it use? | 1 |
 | `bench/tensor_cores.py` | Do fp16 matrix multiplies use the tensor cores? The Triton half needs no GPU | 1 |
 | `bench/attn_bench.py` | dtypes × attention backends × FlashAttention versions, with a perplexity check | 1 (and 3, for two T4s) |
+| `bench/length_bench.py` | How fast prompts of different lengths are read | 1 |
 | `bench/kv_bench.py` | No KV cache vs cache, static batching vs vLLM, prefix caching | 2 |
 | `bench/spec_bench.py` | Speculative decoding methods × prompt type × batch size | 3 |
 | `bench/single_stream.py` | Why one request alone was slower per step than four together | 3 |
@@ -72,6 +73,10 @@ uv run modal run --detach modal/modal_bench.py::main --gpu H100 --suite attn
 uv run modal run --detach modal/modal_bench.py::main --gpu B200 --suite attn    # optional and pricey
 uv run modal run --detach modal/modal_bench.py::main --gpu T4 --suite attn      # optional, cross-checks Kaggle
 
+# Prompt speed by prompt length
+uv run modal run --detach modal/modal_bench.py::main --gpu L4 --suite length --extra "--backends auto,TRITON_ATTN"
+uv run modal run --detach modal/modal_bench.py::main --gpu H100 --suite length --extra "--backends FLASH_ATTN:2,FLASH_ATTN:3,FLASH_ATTN:4"
+
 # KV cache
 uv run modal run --detach modal/modal_bench.py::main --gpu L4 --suite kv --extra "--dtype bfloat16"
 
@@ -97,7 +102,7 @@ lost, wait for the app to stop and fetch them from the Volume, which also has th
 ```bash
 uv run modal volume get vllm-trenches-results / modal_out
 mkdir -p results
-for f in attn kv spec; do cat modal_out/*/$f.jsonl >> results/$f.jsonl 2>/dev/null; done
+for f in attn length kv spec; do cat modal_out/*/$f.jsonl >> results/$f.jsonl 2>/dev/null; done
 ```
 
 Rough budget. The prices are Modal's (December 2026) for the GPU alone, CPU and memory come

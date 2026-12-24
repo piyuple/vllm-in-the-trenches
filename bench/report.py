@@ -4,7 +4,7 @@
   python bench/report.py
   python bench/report.py --charts-dir content/posts/vllm-in-the-trenches/
 
-Reads results/attn.jsonl, results/kv.jsonl and results/spec.jsonl (any that exist).
+Reads results/attn.jsonl, length.jsonl, kv.jsonl and spec.jsonl (any that exist).
 Writes results/report.md and PNG charts.
 """
 
@@ -230,6 +230,30 @@ def cross_gpu_tables(recs: list[dict]) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Prompt length
+# --------------------------------------------------------------------------- #
+def length_series(recs: list[dict]) -> dict:
+    """{(tag, kernel): {tokens: row}}, by what really ran."""
+    out: dict = {}
+    for r in latest(recs):
+        if r.get("status") == "ok" and r.get("lengths"):
+            out[(r["tag"], kernel(r))] = {x["tokens"]: x for x in r["lengths"]}
+    return dict(sorted(out.items()))
+
+
+def length_table(recs: list[dict]) -> str:
+    series = length_series(recs)
+    md = ["## Prompt speed by prompt length\n", "Prompt tokens read per second, one request at a time.\n"]
+    md.append("| Prompt tokens | " + " | ".join(f"{t} · {k}" for t, k in series) + " |")
+    md.append("|---:|" + "---:|" * len(series))
+    for n in sorted({n for rows in series.values() for n in rows}):
+        md.append(f"| {n:,} | " + " | ".join(fmt(rows[n]["tok_s"], 0) if n in rows else "-" for rows in series.values()) + " |")
+    fails = [r for r in latest(recs) if r.get("status") != "ok"]
+    md += [""] + [f"- `{r['tag']} {r['config']['label']}` failed: `{fail_reason(r)}`" for r in fails]
+    return "\n".join(md) + "\n"
+
+
+# --------------------------------------------------------------------------- #
 # KV cache
 # --------------------------------------------------------------------------- #
 def kv_tables(recs: list[dict]) -> str:
@@ -406,7 +430,32 @@ def _grouped(plt, groups, series, value, title, unit, path):
     return str(path)
 
 
-def charts(attn, kv, spec, outdir: Path) -> list[str]:
+def length_chart(plt, recs: list[dict], outdir: Path) -> str:
+    """One panel per GPU, each with its own scale from zero: the GPUs are too far apart to share one."""
+    series = length_series(recs)
+    tags = sorted({t for t, _ in series})
+    names = {"FLASH_ATTN (FA2)": "FA2", "FLASH_ATTN (FA3)": "FA3", "FLASH_ATTN (FA4)": "FA4"}
+    fig, axes = plt.subplots(1, len(tags), figsize=(max(5.5, 4 * len(tags)), 3.8), dpi=150, squeeze=False)
+    for ax, tag in zip(axes[0], tags):
+        for (t, k), rows in series.items():
+            if t != tag:
+                continue
+            name = names.get(k, k)
+            xs = sorted(rows)
+            ax.plot(xs, [rows[x]["tok_s"] for x in xs], color=COLOR.get(name, SERIES[-1]), linewidth=2, marker="o", markersize=4, label=name)
+        _style(ax, tag, "prompt tokens per second" if tag == tags[0] else "")
+        ax.set_ylim(bottom=0)
+        ax.set_xlim(left=0)
+        ax.set_xlabel("prompt length (tokens)", color=TEXT2)
+        ax.legend(frameon=False, fontsize=8)
+    fig.tight_layout()
+    p = outdir / "prompt-length.png"
+    fig.savefig(p, bbox_inches="tight")
+    plt.close(fig)
+    return str(p)
+
+
+def charts(attn, length, kv, spec, outdir: Path) -> list[str]:
     try:
         import matplotlib  # noqa: PLC0415
 
@@ -445,6 +494,9 @@ def charts(attn, kv, spec, outdir: Path) -> list[str]:
             for metric, title in (("prefill_tok_s", "FlashAttention versions: prefill tokens per second"),
                                   ("batch_out_tok_s", "FlashAttention versions: batch-64 output tokens per second")):
                 made.append(_grouped(plt, ftags, versions, val(metric), title, "tokens/s", outdir / f"fa-{metric}.png"))
+
+    if length_series(length):
+        made.append(length_chart(plt, length, outdir))
 
     kv = latest(kv)
     for tag in sorted({r["tag"] for r in kv}):
@@ -531,6 +583,9 @@ def main() -> None:
     attn = load(res / "attn.jsonl")
     if attn:
         parts += [attn_tables(attn), cross_gpu_tables(attn)]
+    length = load(res / "length.jsonl")
+    if length:
+        parts.append(length_table(length))
     kv = load(res / "kv.jsonl")
     if kv:
         parts.append(kv_tables(kv))
@@ -540,7 +595,7 @@ def main() -> None:
     report = "\n\n".join(parts) or "No results yet."
     (res / "report.md").write_text(report + "\n")
     print(report)
-    made = charts(attn, kv, spec, out)
+    made = charts(attn, length, kv, spec, out)
     for m in made:
         print("chart:", m)
 
