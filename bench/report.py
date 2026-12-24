@@ -459,7 +459,8 @@ def charts(attn, kv, spec, outdir: Path) -> list[str]:
                             markersize=5, label="with KV cache" if flag else "without KV cache")
                     ax.annotate("with KV cache" if flag else "without KV cache", pts[-1], color=TEXT2, fontsize=8,
                                 xytext=(4, 0), textcoords="offset points", va="center")
-            ax.set_xscale("log", base=2)
+            # Linear axes from zero: a log axis would make steady growth look explosive.
+            ax.set_ylim(bottom=0)
             _style(ax, f"Cost per generated token, {tag}", "ms per token")
             ax.set_xlabel("tokens generated", color=TEXT2)
             ax.legend(frameon=False, fontsize=8, loc="upper left")
