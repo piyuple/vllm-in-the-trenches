@@ -283,7 +283,7 @@ def kv_tables(recs: list[dict]) -> str:
                     continue
                 hr = r.get("prefix_cache_hit_rate")
                 md.append(f"| {name} | {fmt_range(r, 'ttft_cold_ms')} | {fmt_range(r, 'ttft_warm_ms')} | "
-                          f"{fmt_range(r, 'batch64_wall_s', 2)} | {fmt(hr * 100 if hr is not None else None, 0)}% |")
+                          f"{fmt_range(r, 'batch64_wall_s', 2)} | {fmt(hr * 100, 0) + '%' if hr is not None else '-'} |")
             md.append("")
     return "\n".join(md)
 
@@ -309,6 +309,7 @@ def spec_tables(recs: list[dict]) -> str:
     for r in recs:
         by_tag[r["tag"]][r["config"]["label"]] = r
     md = ["## Speculative decoding\n"]
+    suspicious = False
     for tag, methods in by_tag.items():
         base = methods.get("baseline")
         base_runs = {}
@@ -337,6 +338,12 @@ def spec_tables(recs: list[dict]) -> str:
                         x, b = runs.get((t, cat, c)), base_runs.get((t, cat, c))
                         cells.append(f"{x['out_tok_s'] / b['out_tok_s']:.2f}×" if x and b else (fmt(x["out_tok_s"]) if x else "-"))
                     al = runs.get((t, cat, 1), {}).get("acceptance_len")
+                    # One step yields at most `al` tokens and is never cheaper than a normal
+                    # step, so a bigger speedup means the baseline itself was slow.
+                    x, b = runs.get((t, cat, 1)), base_runs.get((t, cat, 1))
+                    if x and b and al and x["out_tok_s"] / b["out_tok_s"] > al * 1.05:
+                        cells[levels.index(1)] += " ⚠"
+                        suspicious = True
                     tl = f" (T={t})" if len(temps) > 1 else ""
                     md.append(f"| {name}{tl} | {cat} | " + " | ".join(cells) + f" | {fmt(al, 2)} |")
         if base_runs:
@@ -355,6 +362,9 @@ def spec_tables(recs: list[dict]) -> str:
                     md.append(f"- `{name}`: {same}/{total} prompts identical (full text)")
                     md += first_difference(base_runs, r)
         md.append("")
+    if suspicious:
+        md.append("⚠ Faster than the acceptance length allows. The baseline was unusually slow here, so don't quote "
+                  "this speedup.\n")
     return "\n".join(md)
 
 

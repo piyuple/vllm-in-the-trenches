@@ -55,6 +55,7 @@ INTERESTING_LOG_PATTERNS = [
     r"FlashAttention \d is not supported \(.*",
     r"Cannot use FA version .*",
     r"FA\d .*(?:defaulting|upgrading).*",
+    r"(?:Value|Runtime|Type|Assertion|NotImplemented)Error: .*",
 ]
 
 
@@ -215,7 +216,11 @@ def failure_reason(rec: dict) -> str:
          if any(k in h for k in keys) and (asked_fa or not h.startswith("FlashAttention"))),
         None,
     )
-    return logged or (rec.get("error_tail") or ["unknown"])[-1]
+    if logged:
+        return logged
+    # Otherwise the first real exception in the log, not vLLM's generic wrapper around it.
+    raised = (h for h in rec.get("log_highlights", []) if "Error: " in h[:30] and "initialization failed" not in h)
+    return next(raised, None) or (rec.get("error_tail") or ["unknown"])[-1]
 
 
 def last_error_lines(text: str, n: int = 25) -> list[str]:
