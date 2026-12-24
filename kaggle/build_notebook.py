@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "bench"
-FILES = ["common.py", "env_check.py", "attn_bench.py", "kv_bench.py", "spec_bench.py", "report.py"]
+FILES = ["common.py", "env_check.py", "_triton_kernel.py", "tensor_cores.py", "attn_bench.py", "kv_bench.py", "spec_bench.py", "report.py"]
 
 # One place for the version: read it from the Modal app.
 VLLM_VERSION = re.search(r'"VLLM_VERSION", "([\d.]+)"', (ROOT / "modal" / "modal_bench.py").read_text()).group(1)
@@ -55,6 +55,8 @@ config is recorded and the sweep moves on. Results land in `/kaggle/working/resu
 !nvidia-smi --query-gpu=index,name,compute_cap,driver_version,memory.total --format=csv
 !nvidia-smi topo -m
 !python --version
+!free -g
+!df -h / /kaggle/working
 """
     ),
     md(
@@ -64,13 +66,16 @@ config is recorded and the sweep moves on. Results land in `/kaggle/working/resu
 Pinned to {VLLM_VERSION}, the same version `modal/modal_bench.py` uses: comparing GPUs only
 works if vLLM is the same. This version needs an NVIDIA driver 580 or newer (CUDA 13),
 so check the `nvidia-smi` output above first.
+
+Kaggle comes with its own PyTorch, built for a different CUDA version than the one on Modal.
+uv would keep it, so the install replaces it on purpose. The cell must print `cuda 13.0`.
 """
     ),
     code(
         f"""
 %%time
 !pip install -q -U uv
-!uv pip install --system "vllm=={VLLM_VERSION}" --torch-backend=auto > install.log 2>&1 || (echo "uv failed, falling back to pip" && pip install -q "vllm=={VLLM_VERSION}" >> install.log 2>&1); tail -n 5 install.log
+!uv pip install --system "vllm=={VLLM_VERSION}" --reinstall-package torch --reinstall-package torchvision --reinstall-package torchaudio > install.log 2>&1 || (echo "uv failed, falling back to pip" && pip install -q "vllm=={VLLM_VERSION}" >> install.log 2>&1); tail -n 5 install.log
 !python -c "import vllm, torch; print('vllm', vllm.__version__, '| torch', torch.__version__, 'cuda', torch.version.cuda)"
 """
     ),
@@ -97,6 +102,8 @@ cells += [
     md("### Smoke test\n\nOne config, one sample. If this fails, stop and fix it before spending quota on the rest. "
        "The report ignores the `smoke` tag."),
     code("!CUDA_VISIBLE_DEVICES=0 python bench/attn_bench.py --dtypes half --backends auto --repeats 1 --tag smoke"),
+    md("## Are the T4's tensor cores used at all?"),
+    code("!CUDA_VISIBLE_DEVICES=0 python bench/tensor_cores.py --tag kaggle-t4"),
     md(
         """
 ## Parts 2 and 3: precision and attention backends on one T4
@@ -109,8 +116,10 @@ its perplexity is the numerical reference that fp16 gets compared against.
     code(
         """
 !CUDA_VISIBLE_DEVICES=0 python bench/attn_bench.py \\
-    --model Qwen/Qwen3-1.7B --dtypes half,bfloat16,float32 \\
+    --model Qwen/Qwen3-1.7B --dtypes half \\
     --backends auto,FLASH_ATTN,FLASHINFER,TRITON_ATTN,FLEX_ATTENTION --tag kaggle-t4
+!CUDA_VISIBLE_DEVICES=0 python bench/attn_bench.py \\
+    --model Qwen/Qwen3-1.7B --dtypes bfloat16,float32 --backends auto --tag kaggle-t4
 """
     ),
     md("### CUDA graphs vs eager mode"),
