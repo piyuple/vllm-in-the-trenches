@@ -97,7 +97,7 @@ def gpu_info() -> dict:
                 )
         info["gpus"] = gpus
         header = _run(["nvidia-smi"])
-        m = re.search(r"CUDA Version:\s*([\d.]+)", header)
+        m = re.search(r"CUDA (?:UMD )?Version:\s*([\d.]+)", header)
         info["driver_max_cuda"] = m.group(1) if m else None
         topo = _run(["nvidia-smi", "topo", "-m"])
         info["topology"] = topo if len(info["gpus"]) > 1 else None
