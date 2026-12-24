@@ -19,7 +19,8 @@ covering precision, attention backends, the KV cache and speculative decoding.
 | `bench/report.py` | Turns `results/*.jsonl` into tables and charts | |
 | `modal/modal_bench.py` | Runs the scripts on Modal GPUs | |
 | `kaggle/vllm_bench_kaggle.ipynb` | Runs the scripts on Kaggle's 2× T4. Generated, don't edit | |
-| `kaggle/build_notebook.py` | Regenerates the notebook from `bench/` | |
+| `kaggle/vllm_followup_kaggle.ipynb` | Short extra checks on the T4, about 15 minutes. Generated too | |
+| `kaggle/build_notebook.py` | Regenerates both notebooks from `bench/` | |
 
 ## How it works
 

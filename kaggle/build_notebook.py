@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Build kaggle/vllm_bench_kaggle.ipynb from the scripts in bench/.
+"""Build the Kaggle notebooks from the scripts in bench/:
+
+  vllm_bench_kaggle.ipynb      the full run, about 3.5 hours
+  vllm_followup_kaggle.ipynb   checks that came up afterwards, about 15 minutes
 
 The bench scripts are embedded with %%writefile so the notebook is
 self-contained: upload it to Kaggle, set Accelerator = "GPU T4 x2",
@@ -14,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "bench"
-FILES = ["common.py", "env_check.py", "_triton_kernel.py", "tensor_cores.py", "attn_bench.py", "kv_bench.py", "spec_bench.py", "report.py"]
+FILES = ["common.py", "env_check.py", "_triton_kernel.py", "tensor_cores.py", "attn_bench.py", "kv_bench.py", "spec_bench.py", "single_stream.py", "report.py"]
 
 # One place for the version: read it from the Modal app.
 VLLM_VERSION = re.search(r'"VLLM_VERSION", "([\d.]+)"', (ROOT / "modal" / "modal_bench.py").read_text()).group(1)
@@ -96,6 +99,15 @@ os.makedirs("bench", exist_ok=True)
 
 for name in FILES:
     cells.append(code(f"%%writefile bench/{name}\n" + (BENCH / name).read_text()))
+
+setup = list(cells)
+followup = setup + [
+    md("## Why is one request alone slower per step than four?"),
+    code("!CUDA_VISIBLE_DEVICES=0 python bench/single_stream.py --dtype half --tag kaggle-t4"),
+    md("## The fp8 KV cache refusal, this time with vLLM's real reason"),
+    code("!CUDA_VISIBLE_DEVICES=0 python bench/attn_bench.py --dtypes half --backends TRITON_ATTN --kv-cache-dtypes fp8 --tag kaggle-t4"),
+    code("!cd /kaggle/working && zip -qr results-kaggle-followup.zip results && ls -lh results-kaggle-followup.zip"),
+]
 
 cells += [
     code("!python bench/env_check.py"),
@@ -213,7 +225,6 @@ for p in sorted(glob.glob("results/charts/*.png")):
 ]
 
 nb = {
-    "cells": cells,
     "metadata": {
         "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
         "language_info": {"name": "python"},
@@ -221,6 +232,7 @@ nb = {
     "nbformat": 4,
     "nbformat_minor": 4,
 }
-out = Path(__file__).resolve().parent / "vllm_bench_kaggle.ipynb"
-out.write_text(json.dumps(nb, indent=1))
-print("wrote", out.relative_to(ROOT))
+for name, content in (("vllm_bench_kaggle.ipynb", cells), ("vllm_followup_kaggle.ipynb", followup)):
+    out = Path(__file__).resolve().parent / name
+    out.write_text(json.dumps({"cells": content, **nb}, indent=1))
+    print("wrote", out.relative_to(ROOT))
