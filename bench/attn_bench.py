@@ -15,7 +15,7 @@ Workloads per combination:
 
   decode   1 request, 512 in / 256 out   -> TTFT and inter-token latency (ITL)
   batch    64 requests, 512 in / 256 out -> output tokens per second
-  prefill  8 requests, long prompt, 1 out -> prefill tokens per second
+  prefill  2 requests, long prompt, 1 out -> prefill tokens per second
   quality  perplexity of a fixed English+code passage (prompt logprobs)
            -> catches fp16 overflow and numerically sloppy kernels
   sanity   one short greedy answer, stored verbatim
@@ -151,8 +151,11 @@ def worker(cfg: dict) -> None:
         vocab = len(llm.get_tokenizer())
         greedy = dict(temperature=0.0, ignore_eos=True)
 
-        # Warm-up so the first measured call doesn't pay for lazy init / JIT.
-        _timed_generate(llm, _random_prompts(2, 64, vocab, 99), SamplingParams(max_tokens=8, **greedy))
+        # Warm-up so the first measured call doesn't pay for lazy init / JIT. Triton compiles
+        # kernels on first use, so touch every prompt length that is measured below.
+        prefill_len = min(cfg["prefill_in"], cfg["max_model_len"] - 8)
+        for n, length in ((2, 64), (1, cfg["decode_in"]), (1, prefill_len)):
+            _timed_generate(llm, _random_prompts(n, length, vocab, 99), SamplingParams(max_tokens=8, **greedy))
 
         # 1) single-request decode latency
         p = _random_prompts(1, cfg["decode_in"], vocab, 1)
@@ -177,7 +180,6 @@ def worker(cfg: dict) -> None:
         rec.update(rate_stats("batch_out_tok_s", cfg["batch_n"] * cfg["batch_out"], walls))
 
         # 3) long-prompt prefill
-        prefill_len = min(cfg["prefill_in"], cfg["max_model_len"] - 8)
         p_long = _random_prompts(cfg["prefill_n"], prefill_len, vocab, 3)
         sp1 = SamplingParams(max_tokens=1, **greedy)
         walls = repeat_timed(lambda: _timed_generate(llm, p_long, sp1)[0], cfg["repeats"])
@@ -229,7 +231,7 @@ def main() -> None:
     ap.add_argument("--repeats", type=int, default=3, help="minimum samples per speed workload")
     ap.add_argument("--batch-n", type=int, default=64)
     ap.add_argument("--prefill-in", type=int, default=8000)
-    ap.add_argument("--prefill-n", type=int, default=8)
+    ap.add_argument("--prefill-n", type=int, default=2, help="requests per sample; fast GPUs just take more samples")
     ap.add_argument("--tag", default="", help="free-form label, e.g. kaggle-t4, modal-l4, local-3090")
     ap.add_argument("--out", default="results/attn.jsonl")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds per config")
