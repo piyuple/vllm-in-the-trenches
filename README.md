@@ -48,38 +48,39 @@ mkdir -p results
 for f in attn kv spec; do cat kaggle_out/results/$f.jsonl >> results/$f.jsonl; done
 ```
 
-After changing anything in `bench/`, run `python kaggle/build_notebook.py`.
+After changing anything in `bench/`, run `uv run python kaggle/build_notebook.py`.
 
 ## Run it on Modal ($30 of free credit a month)
 
 ```bash
-pip install modal && modal setup
+uv sync
+uv run modal setup
 
 # First: which driver, CUDA and vLLM do we get?
-modal run modal/modal_bench.py::env --gpu T4
+uv run modal run modal/modal_bench.py::env --gpu T4
 
 # Smoke test: one config, so a broken setup costs cents
-modal run modal/modal_bench.py::main --gpu T4 --suite attn --tag smoke \
+uv run modal run modal/modal_bench.py::main --gpu T4 --suite attn --tag smoke \
     --extra "--dtypes half --backends auto --repeats 1"
 
 # dtype × backend × FlashAttention version, one GPU at a time
-modal run --detach modal/modal_bench.py::main --gpu T4 --suite attn
-modal run --detach modal/modal_bench.py::main --gpu L4 --suite attn
-modal run --detach modal/modal_bench.py::main --gpu A100-40GB --suite attn
-modal run --detach modal/modal_bench.py::main --gpu H100 --suite attn
-modal run --detach modal/modal_bench.py::main --gpu B200 --suite attn    # optional and pricey
+uv run modal run --detach modal/modal_bench.py::main --gpu L4 --suite attn
+uv run modal run --detach modal/modal_bench.py::main --gpu A100-40GB --suite attn
+uv run modal run --detach modal/modal_bench.py::main --gpu H100 --suite attn
+uv run modal run --detach modal/modal_bench.py::main --gpu B200 --suite attn    # optional and pricey
+uv run modal run --detach modal/modal_bench.py::main --gpu T4 --suite attn      # optional, cross-checks Kaggle
 
 # KV cache
-modal run --detach modal/modal_bench.py::main --gpu L4 --suite kv --extra "--dtype bfloat16"
+uv run modal run --detach modal/modal_bench.py::main --gpu L4 --suite kv --extra "--dtype bfloat16"
 
 # Speculative decoding
-modal run --detach modal/modal_bench.py::main --gpu A100-40GB --suite spec --model Qwen/Qwen3-8B \
+uv run modal run --detach modal/modal_bench.py::main --gpu A100-40GB --suite spec --model Qwen/Qwen3-8B \
     --extra "--methods baseline,ngram,eagle3 --eagle3-model RedHatAI/Qwen3-8B-speculator.eagle3"
 
 # Qwen3-8B on one GPU, to compare with two T4s
-modal run --detach modal/modal_bench.py::main --gpu L4 --suite attn --model Qwen/Qwen3-8B --tag modal-l4-8b \
+uv run modal run --detach modal/modal_bench.py::main --gpu L4 --suite attn --model Qwen/Qwen3-8B --tag modal-l4-8b \
     --extra "--dtypes bfloat16 --backends auto --max-model-len 4096 --prefill-in 3500"
-modal run --detach modal/modal_bench.py::main --gpu A100-40GB --suite attn --model Qwen/Qwen3-8B --tag modal-a100-8b \
+uv run modal run --detach modal/modal_bench.py::main --gpu A100-40GB --suite attn --model Qwen/Qwen3-8B --tag modal-a100-8b \
     --extra "--dtypes bfloat16 --backends auto --max-model-len 4096 --prefill-in 3500"
 ```
 
@@ -92,7 +93,7 @@ Results are appended to `results/` on your machine when a run ends. If the conne
 lost, wait for the app to stop and fetch them from the Volume, which also has the full logs:
 
 ```bash
-modal volume get vllm-trenches-results / modal_out
+uv run modal volume get vllm-trenches-results / modal_out
 mkdir -p results
 for f in attn kv spec; do cat modal_out/*/$f.jsonl >> results/$f.jsonl 2>/dev/null; done
 ```
@@ -102,15 +103,15 @@ on top. **The run times are guesses** until the runs are done:
 
 | Run | GPU | Price | Time (guess) | Cost |
 |---|---|---:|---:|---:|
-| attn | T4 | $0.54/h | 70 min | $0.63 |
 | attn | L4 | $0.74/h | 75 min | $0.93 |
 | attn | A100-40GB | $2.19/h | 60 min | $2.19 |
 | attn | H100 | $4.29/h | 65 min | $4.65 |
 | kv | L4 | $0.74/h | 45 min | $0.56 |
 | spec, 8B | A100-40GB | $2.19/h | 60 min | $2.19 |
 | 8B on one GPU | L4 and A100-40GB | | 15 min each | $0.73 |
-| **Total** | | | | **about $12** |
+| **Total** | | | | **about $11** |
 | optional attn | B200 | $7.49/h | 40 min | $4.99 |
+| optional attn | T4 | $0.54/h | 30 min | $0.27 |
 
 ## Run it on your own NVIDIA GPU
 
@@ -142,8 +143,7 @@ On 0.32.0 the `suffix` methods also need `uv pip install arctic-inference`.
 ## Make the tables and charts
 
 ```bash
-pip install matplotlib
-python bench/report.py    # writes results/report.md and results/charts/
+uv run python bench/report.py    # writes results/report.md and results/charts/
 ```
 
 ## Licence

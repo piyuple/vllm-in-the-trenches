@@ -1,31 +1,31 @@
 """Run the benchmarks on Modal GPUs, then pull the results back to your laptop.
 
 Setup (once):
-    pip install modal && modal setup
+    uv sync && uv run modal setup
 
 Run everything from the repo root:
 
     # What driver / CUDA / vLLM do we get? Run this first, it costs a few cents.
-    modal run modal/modal_bench.py::env --gpu T4
+    uv run modal run modal/modal_bench.py::env --gpu T4
 
     # Smoke test: one config, so a broken setup costs cents. Reports ignore the "smoke" tag.
-    modal run modal/modal_bench.py::main --gpu T4 --suite attn --tag smoke \
+    uv run modal run modal/modal_bench.py::main --gpu T4 --suite attn --tag smoke \
         --extra "--dtypes half --backends auto --repeats 1"
 
     # Attention sweep on one GPU: dtype x backend x FlashAttention version.
     # --detach keeps it running if your laptop sleeps or loses the network.
-    modal run --detach modal/modal_bench.py::main --gpu L4 --suite attn
+    uv run modal run --detach modal/modal_bench.py::main --gpu L4 --suite attn
 
     # The same sweep on several GPUs in parallel. Only if your laptop stays awake and
     # online: when it disconnects Modal stops the app, and --detach would keep only
     # the last GPU's run alive.
-    modal run modal/modal_bench.py::matrix --gpus T4,L4,A100-40GB,H100
+    uv run modal run modal/modal_bench.py::matrix --gpus T4,L4,A100-40GB,H100
 
     # KV cache experiments (no cache vs cache, HF static vs vLLM paged, prefix caching)
-    modal run modal/modal_bench.py::main --gpu L4 --suite kv --extra "--dtype bfloat16"
+    uv run modal run modal/modal_bench.py::main --gpu L4 --suite kv --extra "--dtype bfloat16"
 
     # Speculative decoding on an A100
-    modal run modal/modal_bench.py::main --gpu A100-40GB --suite spec --model Qwen/Qwen3-8B \
+    uv run modal run modal/modal_bench.py::main --gpu A100-40GB --suite spec --model Qwen/Qwen3-8B \
         --extra "--methods baseline,ngram,eagle3 --eagle3-model RedHatAI/Qwen3-8B-speculator.eagle3"
 
 Results are appended to ./results/<suite>.jsonl on your machine, next to the Kaggle
@@ -33,7 +33,7 @@ results, so bench/report.py sees everything. A copy (plus full logs) is saved to
 Modal Volume "vllm-trenches-results" while the run is going. If you lost the connection
 during a detached run, wait until the app has stopped, then fetch the results yourself:
 
-    modal volume get vllm-trenches-results / modal_out
+    uv run modal volume get vllm-trenches-results / modal_out
     cat modal_out/*/attn.jsonl >> results/attn.jsonl    # same for kv and spec
 
 Merging a run twice is harmless: the report keeps one result per config, the newest.
