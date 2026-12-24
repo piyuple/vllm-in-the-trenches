@@ -207,7 +207,14 @@ def failure_reason(rec: dict) -> str:
     while the real reason was logged earlier by the engine process.
     """
     keys = ("not valid", "No valid", "Bfloat16", "is not supported (", "out of memory")
-    logged = next((h for h in rec.get("log_highlights", []) if any(k in h for k in keys)), None)
+    # Every T4 run logs "FlashAttention 2 is not supported", even healthy ones. It is only
+    # the reason for a failure if FlashAttention was asked for.
+    asked_fa = "FLASH_ATTN" in str(rec.get("config", {}).get("backend"))
+    logged = next(
+        (h for h in rec.get("log_highlights", [])
+         if any(k in h for k in keys) and (asked_fa or not h.startswith("FlashAttention"))),
+        None,
+    )
     return logged or (rec.get("error_tail") or ["unknown"])[-1]
 
 
