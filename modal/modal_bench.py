@@ -124,7 +124,8 @@ FULL = f"--dtypes half,bfloat16 --backends auto,{FA_ALL},FLASHINFER,TRITON_ATTN,
 GPU_PLANS = {
     # Only a cross-check of Kaggle's T4: fp32 and the bf16 refusal are measured there for free.
     "T4": "--dtypes half --backends auto,TRITON_ATTN,FLEX_ATTENTION",
-    "B200": f"--dtypes bfloat16 --backends auto,{FA_ALL},FLASHINFER,TRITON_ATTN",
+    # The priciest GPU, so only one precision.
+    "B200": FULL.replace("half,bfloat16", "half"),
 }
 
 
