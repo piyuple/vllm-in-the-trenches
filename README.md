@@ -1,6 +1,6 @@
 # vLLM in the trenches
 
-What does vLLM actually do differently on a free Kaggle T4, an L4, an A100 and an H100?
+What does vLLM actually do differently on a free Kaggle T4, an L4, an A100, an H100 and a B200?
 These are the benchmark scripts behind my blog post on [piyuple.dev](https://piyuple.dev),
 covering precision, attention backends, the KV cache and speculative decoding.
 
@@ -11,6 +11,7 @@ covering precision, attention backends, the KV cache and speculative decoding.
 | `bench/common.py` | Shared helpers. Not run directly | |
 | `bench/env_check.py` | Will vLLM start on this GPU, and which backends can it use? | 1 |
 | `bench/tensor_cores.py` | Do fp16 matrix multiplies use the tensor cores? The Triton half needs no GPU | 1 |
+| `bench/vllm_kernel.py` | The same question for the attention kernel vLLM really runs. Needs no GPU | 1 |
 | `bench/attn_bench.py` | dtypes × attention backends × FlashAttention versions, with a perplexity check | 1 (and 3, for two T4s) |
 | `bench/length_bench.py` | How fast prompts of different lengths are read | 1 |
 | `bench/kv_bench.py` | No KV cache vs cache, static batching vs vLLM, prefix caching | 2 |
@@ -49,7 +50,7 @@ covering precision, attention backends, the KV cache and speculative decoding.
 ```bash
 unzip results-kaggle.zip -d kaggle_out
 mkdir -p results
-for f in attn kv spec; do cat kaggle_out/results/$f.jsonl >> results/$f.jsonl; done
+for f in tensor_cores attn kv spec; do cat kaggle_out/results/$f.jsonl >> results/$f.jsonl; done
 ```
 
 After changing anything in `bench/`, run `uv run python kaggle/build_notebook.py`.
@@ -71,12 +72,13 @@ uv run modal run modal/modal_bench.py::main --gpu T4 --suite attn --tag smoke \
 uv run modal run --detach modal/modal_bench.py::main --gpu L4 --suite attn
 uv run modal run --detach modal/modal_bench.py::main --gpu A100-40GB --suite attn
 uv run modal run --detach modal/modal_bench.py::main --gpu H100 --suite attn
-uv run modal run --detach modal/modal_bench.py::main --gpu B200 --suite attn    # optional and pricey
+uv run modal run --detach modal/modal_bench.py::main --gpu B200 --suite attn
 uv run modal run --detach modal/modal_bench.py::main --gpu T4 --suite attn      # optional, cross-checks Kaggle
 
 # Prompt speed by prompt length
 uv run modal run --detach modal/modal_bench.py::main --gpu L4 --suite length --extra "--backends auto,TRITON_ATTN"
 uv run modal run --detach modal/modal_bench.py::main --gpu H100 --suite length --extra "--backends FLASH_ATTN:2,FLASH_ATTN:3,FLASH_ATTN:4"
+uv run modal run --detach modal/modal_bench.py::main --gpu B200 --suite length --extra "--backends FLASH_ATTN:2,FLASH_ATTN:4,FLASHINFER"
 
 # KV cache
 uv run modal run --detach modal/modal_bench.py::main --gpu L4 --suite kv --extra "--dtype bfloat16"
@@ -106,22 +108,28 @@ mkdir -p results
 for f in attn length kv spec; do cat modal_out/*/$f.jsonl >> results/$f.jsonl 2>/dev/null; done
 ```
 
-Rough budget. The prices are Modal's (December 2026) for the GPU alone, CPU and memory come
-on top. Times without "measured" are estimates based on the L4 run:
+What it cost me, from Modal's dashboard in December 2026. The price per hour is for the GPU
+alone, CPU and memory come on top:
 
 | Run | GPU | Price | Time | Cost |
 |---|---|---:|---:|---:|
-| attn | L4 | $0.74/h | 33 min (measured) | $0.47 (measured) |
-| attn | H100 | $4.29/h | 30 min | $2.15 |
-| attn | A100-40GB | $2.19/h | 30 min | $1.10 |
-| length | L4 | $0.74/h | 8 min | $0.10 |
-| length | H100 | $4.29/h | 10 min | $0.72 |
-| kv | L4 | $0.74/h | 30 min | $0.37 |
-| spec, 8B | A100-40GB | $2.19/h | 40 min | $1.46 |
-| 8B on one GPU | L4 and A100-40GB | | 10 min each | $0.49 |
-| **Total** | | | | **about $7** |
-| optional attn | B200 | $7.49/h | 25 min | $3.12 |
-| optional attn | T4 | $0.54/h | 30 min | $0.27 |
+| env and smoke test | T4 | $0.54/h | | $0.07 |
+| attn | L4 | $0.74/h | 33 min, in two runs | $0.51 |
+| attn | A100-40GB | $2.19/h | 17 min | $0.63 |
+| attn | H100 | $4.29/h | 16 min | $1.13 |
+| attn | B200 | $7.49/h | 11 min | $1.32 |
+| length | L4 | $0.74/h | 5 min | $0.06 |
+| length | H100 | $4.29/h | 5 min | $0.35 |
+| length | B200 | $7.49/h | 6 min | $0.74 |
+| **Total for the first post** | | | | **$4.81** |
+
+Still to run for the next two posts. These are estimates:
+
+| Run | GPU | Time | Cost |
+|---|---|---:|---:|
+| kv | L4 | 30 min | $0.37 |
+| spec, 8B | A100-40GB | 40 min | $1.46 |
+| 8B on one GPU | L4 and A100-40GB | 10 min each | $0.49 |
 
 ## Run it on your own NVIDIA GPU
 
