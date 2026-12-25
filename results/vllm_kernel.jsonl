@@ -1,0 +1,1 @@
+{"bench": "vllm_kernel", "vllm": "0.35.0", "triton": "3.8.0", "tokens": 8000, "finished": "2026-12-25T11:30:08+0530", "counts": {"sm75": {"mma": 0, "fma": 1030}, "sm80": {"mma": 16, "fma": 6}, "sm89": {"mma": 16, "fma": 6}, "sm90": {"mma": 16, "fma": 6}, "sm100": {"mma": 16, "fma": 4}}}
